@@ -150,3 +150,9 @@
 | `last_used_at` is updated only when the key lookup finds it stale | An `UPDATE` on every request that changes nothing | Saves a round trip on every request. |
 | The benchmark is a Python script using the SDK, with span times from Jaeger | k6 or Locust | Nothing to install, and it exercises the real signing client. |
 | The API key and signing secret are read in one transaction, and checked afterwards in the same order as before | Two transactions; caching keys and secrets | About 9% more checks per second on one process, with no delay to revocation. A secret is now read, not yet decrypted, before the scope and timestamp checks. |
+
+## Stage 2d
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| The test Postgres fixture logs in as the owner over TCP, retrying for up to 30 s, before migrating. Cause of the CI failures: testcontainers 4.15.0 ignores `times=2`, so the log wait could end on the temporary init server, which has no TCP listener | A fixed sleep; count the log lines ourselves | A login tests what Alembic needs and returns as soon as it works. A sleep is too short on a slow runner and wasted on a fast one. A log line says nothing about the published port. |

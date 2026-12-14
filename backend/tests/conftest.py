@@ -4,21 +4,25 @@ Postgres is initialised with the same role script used by Docker Compose, so the
 tests exercise the real owner and runtime roles.
 """
 
+import asyncio
 import os
+import re
 import secrets
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import redis
 import typer.core
-from sqlalchemy import text
+from sqlalchemy import NullPool, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import HttpWaitStrategy, LogMessageWaitStrategy
@@ -58,6 +62,14 @@ OPA_ARGS = (
     "--ignore=*_test.rego",
     "/policies",
 )
+READY_TIMEOUT_SECONDS = 30.0
+READY_INTERVAL_SECONDS = 0.2
+ALEMBIC_OUTPUT_LIMIT = 4000
+# Exception names that mean the server was not reached, or the connection to it was lost.
+CONNECTION_ERRORS = re.compile(
+    r"\b(Connection(Refused|Reset|Aborted)?Error|TimeoutError|ConnectionDoesNotExistError"
+    r"|ConnectionFailureError|CannotConnectNowError)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -66,10 +78,11 @@ class Postgres:
 
     host: str
     port: int
-    superuser_password: str
-    owner_password: str
-    app_password: str
-    relay_password: str
+    # Left out of the repr, which pytest prints in tracebacks.
+    superuser_password: str = field(repr=False)
+    owner_password: str = field(repr=False)
+    app_password: str = field(repr=False)
+    relay_password: str = field(repr=False)
 
     def url(self, role: str, password: str, database: str = DATABASE) -> str:
         return f"postgresql+asyncpg://{role}:{password}@{self.host}:{self.port}/{database}"
@@ -91,16 +104,84 @@ class Postgres:
         return self.url("postgres", self.superuser_password)
 
 
+def wait_until_ready(
+    probe: Callable[[], object],
+    timeout: float = READY_TIMEOUT_SECONDS,
+    interval: float = READY_INTERVAL_SECONDS,
+) -> None:
+    """Call ``probe`` until it stops raising, or raise ``TimeoutError`` from its last error."""
+    __tracebackhide__ = True
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            probe()
+            return
+        except Exception as error:  # a starting server fails in many ways
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"not ready after {timeout:g} seconds") from error
+        time.sleep(interval)
+
+
+async def _log_in(url: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool, connect_args={"timeout": 5})
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+    finally:
+        await engine.dispose()
+
+
+class AlembicError(subprocess.CalledProcessError):
+    """A failed Alembic run, with what it printed."""
+
+    def __str__(self) -> str:
+        """Return the exit status followed by the output."""
+        return f"{super().__str__()}\nstderr:\n{self.stderr}\nstdout:\n{self.stdout}"
+
+
+def _printable(output: str, url: str) -> str:
+    """Mask passwords and keep the end of ``output``, where the error is."""
+    password = make_url(url).password
+    if password:
+        output = output.replace(str(password), "***")
+    output = re.sub(r"(://)[^\s/'\"]*@", r"\1***@", output)
+    return output[-ALEMBIC_OUTPUT_LIMIT:]
+
+
+def _lost_connection(stderr: str) -> bool:
+    """Tell whether the exception that ended Alembic was a connection error."""
+    raised = re.findall(r"^[\w.]*(?:Error|Exception)\b.*$", stderr, re.MULTILINE)
+    return bool(raised) and CONNECTION_ERRORS.search(raised[-1]) is not None
+
+
 def alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run Alembic in a subprocess, exactly as deployment does."""
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", *args],
-        cwd=BACKEND,
-        env={**os.environ, "MIGRATION_DATABASE_URL": url},
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    """Run Alembic in a subprocess, exactly as deployment does.
+
+    ``upgrade head`` is run a second time if the first lost its connection; the upgrade
+    is one transaction, so nothing is left half done. Other errors are raised at once.
+    """
+    __tracebackhide__ = True  # pytest would print the URL, password included
+    attempts = 2 if args == ("upgrade", "head") else 1
+    for attempt in range(1, attempts + 1):
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", *args],
+            cwd=BACKEND,
+            env={**os.environ, "MIGRATION_DATABASE_URL": url},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0 or attempt == attempts or not _lost_connection(result.stderr):
+            break
+        time.sleep(READY_INTERVAL_SECONDS)
+    if result.returncode != 0:
+        raise AlembicError(
+            result.returncode,
+            result.args,
+            _printable(result.stdout, url),
+            _printable(result.stderr, url),
+        )
+    return result
 
 
 @pytest.fixture(autouse=True)
@@ -122,8 +203,8 @@ def postgres() -> Iterator[Postgres]:
 
 
 @contextmanager
-def postgres_server() -> Iterator[tuple[Postgres, DockerContainer]]:
-    """Run a migrated Postgres of its own."""
+def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, DockerContainer]]:
+    """Run a migrated Postgres of its own, held to ``cpus`` CPUs if given."""
     superuser, owner, app, relay = (secrets.token_hex(16) for _ in range(4))
     container = (
         DockerContainer("postgres:16")
@@ -134,11 +215,12 @@ def postgres_server() -> Iterator[tuple[Postgres, DockerContainer]]:
         .with_env("HAWKXDR_RELAY_PASSWORD", relay)
         .with_volume_mapping(str(INIT_SCRIPT), "/docker-entrypoint-initdb.d/init-roles.sh", "ro")
         .with_exposed_ports(5432)
-        # The first "ready" message comes from the temporary server used during init.
-        .waiting_for(
-            LogMessageWaitStrategy("database system is ready to accept connections", times=2)
-        )
+        # The temporary server used during init logs this too, and testcontainers 4.15
+        # ignores ``times``, so this wait can end before the real server is up.
+        .waiting_for(LogMessageWaitStrategy("database system is ready to accept connections"))
     )
+    if cpus is not None:
+        container.with_kwargs(nano_cpus=int(cpus * 1e9))
     with container:
         server = Postgres(
             host=container.get_container_host_ip(),
@@ -148,19 +230,31 @@ def postgres_server() -> Iterator[tuple[Postgres, DockerContainer]]:
             app_password=app,
             relay_password=relay,
         )
+        # The temporary server has no TCP listener, so a login means the real one is up.
+        wait_until_ready(lambda: asyncio.run(_log_in(server.owner_url)))
         alembic(server.owner_url, "upgrade", "head")
         yield server, container
 
 
-@pytest.fixture(scope="session")
-def redis_url() -> Iterator[str]:
+@contextmanager
+def redis_server() -> Iterator[tuple[str, DockerContainer]]:
+    """Run Redis and yield its URL once it answers from outside the container."""
     container = (
         DockerContainer("redis:7")
         .with_exposed_ports(6379)
         .waiting_for(LogMessageWaitStrategy("Ready to accept connections"))
     )
     with container:
-        yield f"redis://{container.get_container_host_ip()}:{container.get_exposed_port(6379)}/0"
+        url = f"redis://{container.get_container_host_ip()}:{container.get_exposed_port(6379)}/0"
+        with redis.Redis.from_url(url, socket_timeout=5) as client:
+            wait_until_ready(client.ping)
+        yield url, container
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    with redis_server() as (url, _):
+        yield url
 
 
 @contextmanager
