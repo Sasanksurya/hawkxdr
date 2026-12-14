@@ -10,6 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from opentelemetry import trace
 from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
@@ -165,7 +166,12 @@ async def ingest_events(
         identity = await auth.authenticate(
             request, resources, credentials.credentials if credentials else None, body
         )
-        if await resources.backlog_gate.overloaded():
+        span = trace.get_current_span()
+        span.set_attributes(
+            {"hawkxdr.org_id": str(identity.org_id), "hawkxdr.app_id": str(identity.app_id)}
+        )
+        if await resources.backlog_gate.overloaded() or await resources.outbox_gate.overloaded():
+            span.set_attribute("hawkxdr.outcome", "backpressure")
             log.warning("intake_backpressure", org_id=str(identity.org_id))
             response = _error(503, "service busy")
             response.headers["Retry-After"] = str(
@@ -178,6 +184,7 @@ async def ingest_events(
         results = await ingest.store_events(
             resources.sessions, identity.org_id, identity.app_id, batch.events
         )
+        span.set_attributes({"hawkxdr.outcome": "accepted", "hawkxdr.count": len(results)})
     except _TooLarge:
         log.warning("request_rejected", reason="body too large")
         return _error(413, "request body too large")

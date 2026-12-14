@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 from collections import Counter
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -189,8 +189,8 @@ async def test_relay_crash_before_marking_duplicates_the_message_not_the_work(
 
     publish = Relay._publish
 
-    async def publish_then_crash(relay: Relay, rows: Sequence[OutboxMessage]) -> None:
-        await publish(relay, rows)
+    async def publish_then_crash(relay: Relay, *args: Any) -> None:
+        await publish(relay, *args)
         raise Crash
 
     ids = await send_events(pipeline.api(), tenant)
@@ -255,7 +255,7 @@ async def test_nothing_is_lost_while_redis_is_down(
 async def test_failed_publish_keeps_rows_and_counts_the_attempt(
     pipeline: Pipeline, factory: SessionFactory, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def unavailable(relay: Relay, rows: Sequence[OutboxMessage]) -> None:
+    async def unavailable(relay: Relay, *args: Any) -> None:
         raise BusUnavailableError("down")
 
     await send_events(pipeline.api(), tenant)

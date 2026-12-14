@@ -10,6 +10,7 @@ from hawkxdr.api import health
 from hawkxdr.api.middleware import RequestContextMiddleware
 from hawkxdr.api.resources import Resources
 from hawkxdr.api.v1.router import router as v1_router
+from hawkxdr.core import tracing
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import ApiSettings
 
@@ -20,6 +21,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     """Build the API. Raises immediately if required configuration is missing."""
     config = settings or ApiSettings()
     configure_logging(config.log_level)
+    tracing.configure("hawkxdr-api")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -30,10 +32,12 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             yield
         finally:
             await resources.close()
+            tracing.flush()
             log.info("api_stopped")
 
     app = FastAPI(title="HawkXDR", version="0.1.0", lifespan=lifespan)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)
     app.include_router(v1_router)
+    tracing.instrument_api(app)
     return app

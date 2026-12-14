@@ -7,8 +7,10 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from hawkxdr.core import tracing
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
+from hawkxdr.core.db.outbox import unpublished_count
 from hawkxdr.core.settings import ApiSettings
 from hawkxdr.event_bus import EventBus, create_bus
 from hawkxdr.event_bus.backpressure import BacklogGate
@@ -25,21 +27,30 @@ class Resources:
     secret_box: SecretBox
     bus: EventBus
     backlog_gate: BacklogGate
+    outbox_gate: BacklogGate
 
     @classmethod
     def create(cls, settings: ApiSettings) -> "Resources":
         """Build the pools. Connections are opened lazily on first use."""
         engine = create_engine(settings)
         bus = create_bus(settings)
+        sessions = create_session_factory(engine)
+        redis = Redis.from_url(str(settings.redis_url))
+        tracing.instrument_redis(redis)
         return cls(
             settings=settings,
             engine=engine,
-            redis=Redis.from_url(str(settings.redis_url)),
-            sessions=create_session_factory(engine),
+            redis=redis,
+            sessions=sessions,
             secret_box=SecretBox(settings.master_key, settings.hawkxdr_master_key_version),
             bus=bus,
             backlog_gate=BacklogGate(
-                bus, settings.backlog_intake_limit, settings.backlog_cache_seconds
+                bus.backlog, settings.backlog_intake_limit, settings.backlog_cache_seconds
+            ),
+            outbox_gate=BacklogGate(
+                lambda: unpublished_count(sessions, settings.outbox_intake_limit),
+                settings.outbox_intake_limit,
+                settings.backlog_cache_seconds,
             ),
         )
 

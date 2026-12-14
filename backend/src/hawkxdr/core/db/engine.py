@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from hawkxdr.core import tracing
 from hawkxdr.core.settings import DatabaseSettings
 
 SessionFactory = async_sessionmaker[AsyncSession]
@@ -24,7 +25,7 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
     Prepared statement caches are disabled and names are unique, because
     consecutive transactions may run on different server connections.
     """
-    return create_async_engine(
+    engine = create_async_engine(
         settings.database_url.get_secret_value(),
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
@@ -36,6 +37,8 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
             "prepared_statement_name_func": _statement_name,
         },
     )
+    tracing.instrument_engine(engine.sync_engine)
+    return engine
 
 
 def create_session_factory(engine: AsyncEngine) -> SessionFactory:

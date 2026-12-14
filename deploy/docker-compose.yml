@@ -13,6 +13,13 @@ x-heartbeat: &heartbeat
   start_period: 10s
   retries: 3
 
+# Tracing for the long-running services. Set OTEL_SDK_DISABLED=true to turn it off.
+x-tracing: &tracing
+  OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
+  OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_always_on}
+  OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+
 x-app-image: &app-image
   image: hawkxdr-api:local
   build:
@@ -59,6 +66,16 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Local trace viewer: http://127.0.0.1:16686. Traces are kept in memory only.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    environment:
+      # Listen beyond the container's loopback, for the other services and the UI.
+      JAEGER_LISTEN_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:16686:16686"
+    restart: unless-stopped
+
   migrate:
     <<: *app-image
     command: ["alembic", "upgrade", "head"]
@@ -89,6 +106,7 @@ services:
   api:
     <<: *app-image
     environment:
+      <<: *tracing
       DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
       REDIS_URL: redis://redis:6379/0
       HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
@@ -110,6 +128,7 @@ services:
     <<: *app-image
     command: ["hawkxdr-relay"]
     environment:
+      <<: *tracing
       DATABASE_URL: postgresql+asyncpg://hawkxdr_relay:${HAWKXDR_RELAY_PASSWORD:?set HAWKXDR_RELAY_PASSWORD}@postgres:5432/hawkxdr
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -131,6 +150,7 @@ services:
     deploy:
       replicas: 2
     environment:
+      <<: *tracing
       DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

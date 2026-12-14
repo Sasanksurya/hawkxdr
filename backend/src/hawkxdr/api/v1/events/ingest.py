@@ -7,6 +7,7 @@ from sqlalchemy import insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from hawkxdr.api.v1.events.schemas import EventIn, EventResult
+from hawkxdr.core import tracing
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import Event, EventKey, OutboxMessage
 from hawkxdr.core.db.session import tenant_session
@@ -24,6 +25,10 @@ async def store_events(
     first: dict[str, EventIn] = {}
     for event in events:
         first.setdefault(event.event_id, event)
+
+    # The relay and workers continue this request's trace.
+    parent = tracing.traceparent()
+    trace_context = {} if parent is None else {"traceparent": parent}
 
     async with tenant_session(factory, org_id) as session:
         # Sorted, so concurrent overlapping batches take row locks in one order.
@@ -70,6 +75,7 @@ async def store_events(
                             "app_id": str(app_id),
                             "event_id": row.event_id,
                             "type": row.type,
+                            **trace_context,
                         },
                     }
                     for row in stored

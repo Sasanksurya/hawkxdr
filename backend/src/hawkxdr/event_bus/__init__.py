@@ -2,6 +2,7 @@
 
 from redis.asyncio import Redis
 
+from hawkxdr.core import tracing
 from hawkxdr.core.settings import EventBusSettings
 from hawkxdr.event_bus.base import BusUnavailableError, DeadLetter, Delivery, EventBus
 from hawkxdr.event_bus.envelope import Envelope
@@ -24,6 +25,7 @@ def create_bus(settings: EventBusSettings, *, block_seconds: float = 0) -> Event
         socket_timeout=settings.redis_timeout_seconds + block_seconds,
         socket_connect_timeout=settings.redis_timeout_seconds,
     )
+    tracing.instrument_redis(client)
     return RedisStreamBus(
         client,
         stream=settings.event_stream,

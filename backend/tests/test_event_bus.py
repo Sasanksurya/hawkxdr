@@ -18,8 +18,10 @@ from redis.asyncio import Redis
 
 from hawkxdr.core.backoff import backoff_delay
 from hawkxdr.core.db.engine import SessionFactory
+from hawkxdr.core.db.outbox import unpublished_count
 from hawkxdr.core.settings import RelaySettings, WorkerSettings
 from hawkxdr.event_bus import Envelope, EventBus
+from hawkxdr.event_bus.backpressure import BacklogGate
 from hawkxdr.workers import HandlerContext, HandlerRegistry
 from hawkxdr_sdk import HawkXDRClient, HawkXDRError, Signer
 from tests.conftest import BACKEND, Postgres, Tenant, client_for
@@ -157,6 +159,41 @@ async def test_backpressure_refuses_intake_and_pauses_the_relay(
     for delivery in await bus.consume("a", 10, 0.01):
         await bus.ack(delivery)
     assert len(await send_events(settings, tenant)) == 1
+
+
+async def test_unpublished_outbox_rows_refuse_intake_while_the_relay_is_down(
+    pipeline: Pipeline, tenant: Tenant, other_tenant: Tenant, factory: SessionFactory
+) -> None:
+    settings = pipeline.api(backlog_cache_seconds=0, outbox_intake_limit=3)
+    # Rows of two tenants count together, though neither can see the other's.
+    await send_events(settings, tenant, 2)
+    await send_events(settings, other_tenant, 1)
+    assert await unpublished_count(factory, 100) == 3
+    assert await unpublished_count(factory, 2) == 2
+
+    signer = Signer(tenant.key.raw, tenant.secret.key_id, tenant.secret.raw)
+    async with (
+        client_for(settings) as client,
+        HawkXDRClient("http://test", signer, transport=client._transport) as sdk,
+    ):
+        with pytest.raises(HawkXDRError) as error:
+            await sdk.send_events([])
+        assert error.value.status_code == 503
+
+    async with pipeline.relay() as relay:
+        assert await relay.publish_batch() == 3
+    assert await unpublished_count(factory, 100) == 0
+    assert len(await send_events(settings, tenant)) == 1
+
+
+async def test_outbox_count_is_cached_briefly(
+    pipeline: Pipeline, tenant: Tenant, factory: SessionFactory
+) -> None:
+    gate = BacklogGate(lambda: unpublished_count(factory, 1), 1, 60)
+    assert not await gate.overloaded()
+    await send_events(pipeline.api(), tenant)
+    assert not await gate.overloaded()
+    assert await BacklogGate(lambda: unpublished_count(factory, 1), 1, 0).overloaded()
 
 
 @dataclass(frozen=True)

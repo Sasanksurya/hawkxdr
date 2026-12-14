@@ -22,3 +22,7 @@ class Envelope(BaseModel):
     received_at: AwareDatetime
     type: str = Field(min_length=1, max_length=200)
     """The event type, such as ``ai.tool_call``."""
+    traceparent: str | None = Field(
+        default=None, pattern=r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+    )
+    """W3C trace context of the publishing span. Absent while tracing is off."""

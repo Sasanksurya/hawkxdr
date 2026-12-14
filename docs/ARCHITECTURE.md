@@ -2,7 +2,7 @@
 
 **AI investigates, policy blocks, a human approves, the system acts and proves it worked.**
 
-Status: ✅ exists after stage 1c · ⬜ planned (stage in brackets).
+Status: ✅ exists after stage 1d · ⬜ planned (stage in brackets).
 
 ```
  AI app / agent ── SDK, signed events ✅ ─▶ API ✅ ─▶ inline guard (OPA) ⬜2 ─▶ allow / block
@@ -19,22 +19,23 @@ Status: ✅ exists after stage 1c · ⬜ planned (stage in brackets).
                                               ▼
               human approval ⬜6 ─▶ executor ⬜6 ─▶ verify ⬜6      console (React) ⬜7
 
- Across every step: audit hash chain ⬜6 · OpenTelemetry traces ⬜1d
+ Across every step: audit hash chain ⬜6 · OpenTelemetry traces ✅
 ```
 
 ## Components
 
 | Component | State | Notes |
 |---|---|---|
-| `core` | ✅ | env-only settings, JSON logs with `request_id`, async engine, tenant sessions, backoff |
+| `core` | ✅ | env-only settings, JSON logs with `request_id` and trace IDs, async engine, tenant sessions, backoff |
 | `api` | ✅ | app factory, `/healthz`, `/readyz`, signed `POST /v1/events` |
 | `tenants` | ✅ | organizations, applications, hashed API keys, encrypted signing secrets, `hawkxdr-admin` CLI |
 | Data model | ✅ | tenant tables, monthly-partitioned `events`, `event_keys`, `outbox`, `event_processing`, RLS |
-| Compose, CI | ✅ | Postgres 16, Redis 7, migrate job, partition maintenance, API, relay, 2 workers |
+| Compose, CI | ✅ | Postgres 16, Redis 7, Jaeger, migrate job, partition maintenance, API, relay, 2 workers |
 | Signed intake, minimal SDK | ✅ | SDK in `sdk/`: signer and `send_events()` |
 | `event_bus` | ✅ | `EventBus` interface, Redis Streams, outbox relay (`hawkxdr-relay`), backpressure |
-| `workers` | ✅ | `hawkxdr-worker`: handler registry, retries, dead letters; no detection handlers yet |
-| OpenTelemetry | ⬜ 1d | |
+| `workers` | ✅ | `hawkxdr-worker`: handler registry, retries, dead letters, pause during outages; no detection handlers yet |
+| OpenTelemetry | ✅ | `core/tracing.py`: OTLP export, redaction, trace context through outbox and bus |
+| Gate check | ✅ | `make gate` (`deploy/gate.py`) against the running stack |
 | guard, detection, incidents, alerts | ⬜ 2–3 | policies live in `policies/` |
 | MCP gateway, investigator, approvals, executor, audit | ⬜ 4–6 | |
 | Console, simulator, red team, scale, packaging | ⬜ 7–10 | |
@@ -57,6 +58,30 @@ handler does outside its transaction must tolerate repetition.
 
 `hawkxdr_relay` is the one cross-tenant role: it reads `outbox`, marks rows published and
 deletes published ones, and has no access to any other table.
+
+The one other exception to isolation is a number: `unpublished_outbox_count()` runs as
+`hawkxdr_owner`, which may read unpublished outbox rows, and tells the API how many there are.
+
+## Failures
+
+A handler or data error counts towards a message's attempt limit and ends in the dead-letter
+queue. A Postgres or Redis outage does not: the worker pauses, keeps its pending messages and
+resumes when both answer. Intake returns 503 when the bus backlog or the unpublished outbox is
+over its limit.
+
+## Tracing
+
+```
+POST /v1/events (API)                      one trace per request
+ ├─ SQL, Redis
+ └─ events.publish (relay)    ◀─link─  relay.publish_batch (its own trace, with the XADDs)
+     └─ events.process (worker)
+         └─ SQL, XACK
+```
+
+`traceparent` travels in the outbox payload and the bus envelope. Context sent by clients is
+ignored. An exporter drops every attribute not on an allowlist, all span events and all error
+text before anything leaves the process.
 
 ## Principles
 
