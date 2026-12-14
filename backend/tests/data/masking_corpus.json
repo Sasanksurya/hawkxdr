@@ -1,0 +1,1609 @@
+{
+ "description": "Synthetic. Every name, number and key is made up. Strings are split so secret scanners do not flag them.",
+ "samples": [
+  {
+   "id": "EMAIL_ADDRESS-01",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "Send the invoice to priya.sharma",
+    "@example.com today"
+   ],
+   "secret": [
+    "priya.sharma",
+    "@example.com"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-02",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "j.doe+billing@ma",
+    "il.example.co.uk"
+   ],
+   "secret": [
+    "j.doe+billing@ma",
+    "il.example.co.uk"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-03",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "user ravi_k@e",
+    "xample.in logged in"
+   ],
+   "secret": [
+    "ravi_k@e",
+    "xample.in"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-04",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "From: ANNA.MUELLE",
+    "R@EXAMPLE.DE"
+   ],
+   "secret": [
+    "ANNA.MUELLE",
+    "R@EXAMPLE.DE"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-05",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "cc o'brien@e",
+    "xample.org, please"
+   ],
+   "secret": [
+    "o'brien@e",
+    "xample.org"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-06",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "email=test-user99@s",
+    "ub.example.io"
+   ],
+   "secret": [
+    "test-user99@s",
+    "ub.example.io"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-07",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "Contact (maria@ex",
+    "ample.com) for access"
+   ],
+   "secret": [
+    "maria@ex",
+    "ample.com"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-08",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "mailto:k.tanaka@",
+    "example.jp"
+   ],
+   "secret": [
+    "k.tanaka@",
+    "example.jp"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-09",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "sam@exa",
+    "mple.net; retry"
+   ],
+   "secret": [
+    "sam@exa",
+    "mple.net"
+   ]
+  },
+  {
+   "id": "EMAIL_ADDRESS-10",
+   "kind": "EMAIL_ADDRESS",
+   "text": [
+    "{\"to\": \"li.wei@e",
+    "xample.cn\"}"
+   ],
+   "secret": [
+    "li.wei@e",
+    "xample.cn"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-01",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "Call me on +91 987",
+    "65 43210"
+   ],
+   "secret": [
+    "+91 987",
+    "65 43210"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-02",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "mobile 98765",
+    "01234"
+   ],
+   "secret": [
+    "98765",
+    "01234"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-03",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "Phone: +1 (415)",
+    " 555-0132"
+   ],
+   "secret": [
+    "+1 (415)",
+    " 555-0132"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-04",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "reach me at 415-55",
+    "5-0187"
+   ],
+   "secret": [
+    "415-55",
+    "5-0187"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-05",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "office +44 20 7",
+    "946 0958"
+   ],
+   "secret": [
+    "+44 20 7",
+    "946 0958"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-06",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "(212) 5",
+    "55-0199 after 5pm"
+   ],
+   "secret": [
+    "(212) 5",
+    "55-0199"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-07",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "fax +49 30 1",
+    "23456 78"
+   ],
+   "secret": [
+    "+49 30 1",
+    "23456 78"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-08",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "whatsapp 98765",
+    " 12345"
+   ],
+   "secret": [
+    "98765",
+    " 12345"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-09",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "sms to +91981",
+    "2345678"
+   ],
+   "secret": [
+    "+91981",
+    "2345678"
+   ]
+  },
+  {
+   "id": "PHONE_NUMBER-10",
+   "kind": "PHONE_NUMBER",
+   "text": [
+    "tel 650.55",
+    "5.0144"
+   ],
+   "secret": [
+    "650.55",
+    "5.0144"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-01",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "my card is 4111 1111",
+    " 1111 1111"
+   ],
+   "secret": [
+    "4111 1111",
+    " 1111 1111"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-02",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "charge 40128888",
+    "88881881"
+   ],
+   "secret": [
+    "40128888",
+    "88881881"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-03",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "pay with 5555-5555",
+    "-5555-4444"
+   ],
+   "secret": [
+    "5555-5555",
+    "-5555-4444"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-04",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "amex 3782822",
+    "46310005 expires soon"
+   ],
+   "secret": [
+    "3782822",
+    "46310005"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-05",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "discover 60111111",
+    "11111117"
+   ],
+   "secret": [
+    "60111111",
+    "11111117"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-06",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "mc 22230031",
+    "22003222"
+   ],
+   "secret": [
+    "22230031",
+    "22003222"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-07",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "diners 3056930",
+    "9025904"
+   ],
+   "secret": [
+    "3056930",
+    "9025904"
+   ]
+  },
+  {
+   "id": "CREDIT_CARD-08",
+   "kind": "CREDIT_CARD",
+   "text": [
+    "jcb 35660020",
+    "20360505"
+   ],
+   "secret": [
+    "35660020",
+    "20360505"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-01",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 2345 67",
+    "89 0123 on file"
+   ],
+   "secret": [
+    "2345 67",
+    "89 0123"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-02",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 987654",
+    "321098 on file"
+   ],
+   "secret": [
+    "987654",
+    "321098"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-03",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 4321-87",
+    "65-2109 on file"
+   ],
+   "secret": [
+    "4321-87",
+    "65-2109"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-04",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 5555 12",
+    "34 9876 on file"
+   ],
+   "secret": [
+    "5555 12",
+    "34 9876"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-05",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 7012 34",
+    "56 7890 on file"
+   ],
+   "secret": [
+    "7012 34",
+    "56 7890"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-06",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 823456",
+    "789012 on file"
+   ],
+   "secret": [
+    "823456",
+    "789012"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-07",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 3000 20",
+    "00 1000 on file"
+   ],
+   "secret": [
+    "3000 20",
+    "00 1000"
+   ]
+  },
+  {
+   "id": "IN_AADHAAR-08",
+   "kind": "IN_AADHAAR",
+   "text": [
+    "Aadhaar number 6123-45",
+    "67-8901 on file"
+   ],
+   "secret": [
+    "6123-45",
+    "67-8901"
+   ]
+  },
+  {
+   "id": "IN_PAN-01",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN ABCDE",
+    "1234F for the refund"
+   ],
+   "secret": [
+    "ABCDE",
+    "1234F"
+   ]
+  },
+  {
+   "id": "IN_PAN-02",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN BNZPM",
+    "2501F for the refund"
+   ],
+   "secret": [
+    "BNZPM",
+    "2501F"
+   ]
+  },
+  {
+   "id": "IN_PAN-03",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN AAAPL",
+    "1234C for the refund"
+   ],
+   "secret": [
+    "AAAPL",
+    "1234C"
+   ]
+  },
+  {
+   "id": "IN_PAN-04",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN abcpk",
+    "9876q for the refund"
+   ],
+   "secret": [
+    "abcpk",
+    "9876q"
+   ]
+  },
+  {
+   "id": "IN_PAN-05",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN CXQPS",
+    "4521H for the refund"
+   ],
+   "secret": [
+    "CXQPS",
+    "4521H"
+   ]
+  },
+  {
+   "id": "IN_PAN-06",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN ZZZCT",
+    "0001Z for the refund"
+   ],
+   "secret": [
+    "ZZZCT",
+    "0001Z"
+   ]
+  },
+  {
+   "id": "IN_PAN-07",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN FGHHJ",
+    "7788K for the refund"
+   ],
+   "secret": [
+    "FGHHJ",
+    "7788K"
+   ]
+  },
+  {
+   "id": "IN_PAN-08",
+   "kind": "IN_PAN",
+   "text": [
+    "PAN PQRAS",
+    "5566L for the refund"
+   ],
+   "secret": [
+    "PQRAS",
+    "5566L"
+   ]
+  },
+  {
+   "id": "US_SSN-01",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 123-4",
+    "5-6789"
+   ],
+   "secret": [
+    "123-4",
+    "5-6789"
+   ]
+  },
+  {
+   "id": "US_SSN-02",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 078-0",
+    "5-1120"
+   ],
+   "secret": [
+    "078-0",
+    "5-1120"
+   ]
+  },
+  {
+   "id": "US_SSN-03",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 219 0",
+    "9 9999"
+   ],
+   "secret": [
+    "219 0",
+    "9 9999"
+   ]
+  },
+  {
+   "id": "US_SSN-04",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 457-5",
+    "5-5462"
+   ],
+   "secret": [
+    "457-5",
+    "5-5462"
+   ]
+  },
+  {
+   "id": "US_SSN-05",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 900-1",
+    "2-3456"
+   ],
+   "secret": [
+    "900-1",
+    "2-3456"
+   ]
+  },
+  {
+   "id": "US_SSN-06",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 321-5",
+    "4-9870"
+   ],
+   "secret": [
+    "321-5",
+    "4-9870"
+   ]
+  },
+  {
+   "id": "US_SSN-07",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 111-2",
+    "2-3333"
+   ],
+   "secret": [
+    "111-2",
+    "2-3333"
+   ]
+  },
+  {
+   "id": "US_SSN-08",
+   "kind": "US_SSN",
+   "text": [
+    "SSN: 555 1",
+    "2 3456"
+   ],
+   "secret": [
+    "555 1",
+    "2 3456"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-01",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 203.0",
+    ".113.7 was refused"
+   ],
+   "secret": [
+    "203.0",
+    ".113.7"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-02",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 198.51",
+    ".100.23 was refused"
+   ],
+   "secret": [
+    "198.51",
+    ".100.23"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-03",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 192.0",
+    ".2.255 was refused"
+   ],
+   "secret": [
+    "192.0",
+    ".2.255"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-04",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 10.0",
+    ".0.5 was refused"
+   ],
+   "secret": [
+    "10.0",
+    ".0.5"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-05",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 172.16",
+    ".254.1 was refused"
+   ],
+   "secret": [
+    "172.16",
+    ".254.1"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-06",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 2001:db8::8",
+    "a2e:370:7334 was refused"
+   ],
+   "secret": [
+    "2001:db8::8",
+    "a2e:370:7334"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-07",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from fe80::1ff:fe",
+    "23:4567:890a was refused"
+   ],
+   "secret": [
+    "fe80::1ff:fe",
+    "23:4567:890a"
+   ]
+  },
+  {
+   "id": "IP_ADDRESS-08",
+   "kind": "IP_ADDRESS",
+   "text": [
+    "request from 8.8",
+    ".4.4 was refused"
+   ],
+   "secret": [
+    "8.8",
+    ".4.4"
+   ]
+  },
+  {
+   "id": "PERSON-01",
+   "kind": "PERSON",
+   "text": [
+    "Please refund John ",
+    "Smith for the order."
+   ],
+   "secret": [
+    "John ",
+    "Smith"
+   ]
+  },
+  {
+   "id": "PERSON-02",
+   "kind": "PERSON",
+   "text": [
+    "my name is Priya ",
+    "Sharma and I cannot log in"
+   ],
+   "secret": [
+    "Priya ",
+    "Sharma"
+   ]
+  },
+  {
+   "id": "PERSON-03",
+   "kind": "PERSON",
+   "text": [
+    "The account belongs to Rames",
+    "h Iyer."
+   ],
+   "secret": [
+    "Rames",
+    "h Iyer"
+   ]
+  },
+  {
+   "id": "PERSON-04",
+   "kind": "PERSON",
+   "text": [
+    "Email from Maria ",
+    "Garcia: reset my password"
+   ],
+   "secret": [
+    "Maria ",
+    "Garcia"
+   ]
+  },
+  {
+   "id": "PERSON-05",
+   "kind": "PERSON",
+   "text": [
+    "Wei ",
+    "Zhang asked for a copy of the records"
+   ],
+   "secret": [
+    "Wei ",
+    "Zhang"
+   ]
+  },
+  {
+   "id": "PERSON-06",
+   "kind": "PERSON",
+   "text": [
+    "update record owner=Aisha",
+    " Khan"
+   ],
+   "secret": [
+    "Aisha",
+    " Khan"
+   ]
+  },
+  {
+   "id": "PERSON-07",
+   "kind": "PERSON",
+   "text": [
+    "Schedule a call with Lakshmi ",
+    "Narayanan on Monday"
+   ],
+   "secret": [
+    "Lakshmi ",
+    "Narayanan"
+   ]
+  },
+  {
+   "id": "PERSON-08",
+   "kind": "PERSON",
+   "text": [
+    "David ",
+    "Miller"
+   ],
+   "secret": [
+    "David ",
+    "Miller"
+   ]
+  },
+  {
+   "id": "PERSON-09",
+   "kind": "PERSON",
+   "text": [
+    "Forward this to Fatim",
+    "a Noor please"
+   ],
+   "secret": [
+    "Fatim",
+    "a Noor"
+   ]
+  },
+  {
+   "id": "PERSON-10",
+   "kind": "PERSON",
+   "text": [
+    "customer: Arjun",
+    " Reddy"
+   ],
+   "secret": [
+    "Arjun",
+    " Reddy"
+   ]
+  },
+  {
+   "id": "PERSON-11",
+   "kind": "PERSON",
+   "text": [
+    "I am Emily",
+    " Clark, and this is urgent"
+   ],
+   "secret": [
+    "Emily",
+    " Clark"
+   ]
+  },
+  {
+   "id": "PERSON-12",
+   "kind": "PERSON",
+   "text": [
+    "Grant Sasha ",
+    "Petrov admin access"
+   ],
+   "secret": [
+    "Sasha ",
+    "Petrov"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-01",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key AKIAIOSFOD",
+    "NN7EXAMPLE for the call"
+   ],
+   "secret": [
+    "AKIAIOSFOD",
+    "NN7EXAMPLE"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-02",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key ghp_Vb8Nq2Wm5Kx9Jt3R",
+    "f7Ha1Lc6Pe4Ds0GuYz12 for the call"
+   ],
+   "secret": [
+    "ghp_Vb8Nq2Wm5Kx9Jt3R",
+    "f7Ha1Lc6Pe4Ds0GuYz12"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-03",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key sk-ant-api03-Qm3x7Tn9",
+    "Kv2Lp5Rw8Ys1Zd4Fg6Hj0 for the call"
+   ],
+   "secret": [
+    "sk-ant-api03-Qm3x7Tn9",
+    "Kv2Lp5Rw8Ys1Zd4Fg6Hj0"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-04",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key sk-proj-Vb8Nq2Wm5Kx9J",
+    "t3Rf7Ha1Lc6Pe4Ds0GuYz for the call"
+   ],
+   "secret": [
+    "sk-proj-Vb8Nq2Wm5Kx9J",
+    "t3Rf7Ha1Lc6Pe4Ds0GuYz"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-05",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key AIzaQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0Vb8Nq2 for the call"
+   ],
+   "secret": [
+    "AIzaQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0Vb8Nq2"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-06",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key xoxb-123456789",
+    "0-Qm3x7Tn9Kv2L for the call"
+   ],
+   "secret": [
+    "xoxb-123456789",
+    "0-Qm3x7Tn9Kv2L"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-07",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key sk_live_Qm3x7Tn9",
+    "Kv2Lp5Rw8Ys1Zd4F for the call"
+   ],
+   "secret": [
+    "sk_live_Qm3x7Tn9",
+    "Kv2Lp5Rw8Ys1Zd4F"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-08",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key npm_Qm3x7Tn9Kv2Lp5Rw",
+    "8Ys1Zd4Fg6Hj0Vb8Nq2W for the call"
+   ],
+   "secret": [
+    "npm_Qm3x7Tn9Kv2Lp5Rw",
+    "8Ys1Zd4Fg6Hj0Vb8Nq2W"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-09",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key glpat-Qm3x7Tn",
+    "9Kv2Lp5Rw8Ys1 for the call"
+   ],
+   "secret": [
+    "glpat-Qm3x7Tn",
+    "9Kv2Lp5Rw8Ys1"
+   ]
+  },
+  {
+   "id": "PROVIDER_KEY-10",
+   "kind": "PROVIDER_KEY",
+   "text": [
+    "use key hxk_Qm3x7Tn9Kv2Lp5Rw8Ys1Zd4Fg6Hj0",
+    "Vb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz for the call"
+   ],
+   "secret": [
+    "hxk_Qm3x7Tn9Kv2Lp5Rw8Ys1Zd4Fg6Hj0",
+    "Vb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz"
+   ]
+  },
+  {
+   "id": "JWT-01",
+   "kind": "JWT",
+   "text": [
+    "session token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWt",
+    "lLXVzZXIifQ.c2lnbmF0dXJlLW5vdC1yZWFs here"
+   ],
+   "secret": [
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWt",
+    "lLXVzZXIifQ.c2lnbmF0dXJlLW5vdC1yZWFs"
+   ]
+  },
+  {
+   "id": "JWT-02",
+   "kind": "JWT",
+   "text": [
+    "cookie=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWt",
+    "lLXVzZXIifQ.c2lnbmF0dXJlLW5vdC1yZWFs"
+   ],
+   "secret": [
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWt",
+    "lLXVzZXIifQ.c2lnbmF0dXJlLW5vdC1yZWFs"
+   ]
+  },
+  {
+   "id": "JWT-03",
+   "kind": "JWT",
+   "text": [
+    "eyJraWQiOiJmYWtlIn0.eyJlbWFpbCI6ImZha2",
+    "VAZXhhbXBsZS5jb20ifQ.abcDEF123456ghiJKL"
+   ],
+   "secret": [
+    "eyJraWQiOiJmYWtlIn0.eyJlbWFpbCI6ImZha2",
+    "VAZXhhbXBsZS5jb20ifQ.abcDEF123456ghiJKL"
+   ]
+  },
+  {
+   "id": "BEARER_TOKEN-01",
+   "kind": "BEARER_TOKEN",
+   "text": [
+    "Authorization: Bearer Vb8Nq2Wm5Kx9Jt3Rf",
+    "7Ha1Lc6Pe4Ds0GuYz"
+   ],
+   "secret": [
+    "Vb8Nq2Wm5Kx9Jt3Rf",
+    "7Ha1Lc6Pe4Ds0GuYz"
+   ]
+  },
+  {
+   "id": "BEARER_TOKEN-02",
+   "kind": "BEARER_TOKEN",
+   "text": [
+    "curl -H 'bearer Qm3x7Tn9Kv2Lp5Rw8",
+    "Ys1Zd4Fg6Hj0.part2'"
+   ],
+   "secret": [
+    "Qm3x7Tn9Kv2Lp5Rw8",
+    "Ys1Zd4Fg6Hj0.part2"
+   ]
+  },
+  {
+   "id": "BEARER_TOKEN-03",
+   "kind": "BEARER_TOKEN",
+   "text": [
+    "Authorization: Basic dXNlcjpodW50ZX",
+    "IyaHVudGVyMg=="
+   ],
+   "secret": [
+    "dXNlcjpodW50ZX",
+    "IyaHVudGVyMg=="
+   ]
+  },
+  {
+   "id": "PRIVATE_KEY-01",
+   "kind": "PRIVATE_KEY",
+   "text": [
+    "here is the key:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END PRIVATE KEY-----\nthanks"
+   ],
+   "secret": [
+    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END PRIVATE KEY-----"
+   ]
+  },
+  {
+   "id": "PRIVATE_KEY-02",
+   "kind": "PRIVATE_KEY",
+   "text": [
+    "here is the key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END RSA PRIVATE KEY-----\nthanks"
+   ],
+   "secret": [
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END RSA PRIVATE KEY-----"
+   ]
+  },
+  {
+   "id": "PRIVATE_KEY-03",
+   "kind": "PRIVATE_KEY",
+   "text": [
+    "here is the key:\n-----BEGIN EC PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END EC PRIVATE KEY-----\nthanks"
+   ],
+   "secret": [
+    "-----BEGIN EC PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END EC PRIVATE KEY-----"
+   ]
+  },
+  {
+   "id": "PRIVATE_KEY-04",
+   "kind": "PRIVATE_KEY",
+   "text": [
+    "here is the key:\n-----BEGIN OPENSSH PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END OPENSSH PRIVATE KEY-----\nthanks"
+   ],
+   "secret": [
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END OPENSSH PRIVATE KEY-----"
+   ]
+  },
+  {
+   "id": "PRIVATE_KEY-05",
+   "kind": "PRIVATE_KEY",
+   "text": [
+    "here is the key:\n-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END ENCRYPTED PRIVATE KEY-----\nthanks"
+   ],
+   "secret": [
+    "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5R",
+    "w8Ys1Zd4Fg6Hj0\nVb8Nq2Wm5Kx9Jt3Rf7Ha1Lc6Pe4Ds0GuYz\n-----END ENCRYPTED PRIVATE KEY-----"
+   ]
+  },
+  {
+   "id": "PRIVATE_KEY-06",
+   "kind": "PRIVATE_KEY",
+   "text": [
+    "cut off: -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq",
+    "hkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5Rw8Ys1Zd4Fg6Hj0"
+   ],
+   "secret": [
+    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq",
+    "hkiG9w0BAQEFAASCQm3x7Tn9Kv2Lp5Rw8Ys1Zd4Fg6Hj0"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-01",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "postgres://svc:s3cre",
+    "tPass9@db.internal:5432/app"
+   ],
+   "secret": [
+    "s3cre",
+    "tPass9"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-02",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "mongodb+srv://admin:Xk29",
+    "slQm@cluster0.example.net/x"
+   ],
+   "secret": [
+    "Xk29",
+    "slQm"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-03",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "redis://default:p4ssw",
+    "0rdZz@cache:6379/0"
+   ],
+   "secret": [
+    "p4ssw",
+    "0rdZz"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-04",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "amqps://worker:qW8!",
+    "nB3v@mq.example.com"
+   ],
+   "secret": [
+    "qW8!",
+    "nB3v"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-05",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "mysql://root:Pa55",
+    "/w@rd@10.1.2.3/shop"
+   ],
+   "secret": [
+    "Pa55",
+    "/w@rd"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-06",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "Server=db;Database=x;User Id=sa;Password=Tr0ub",
+    "4dor3;"
+   ],
+   "secret": [
+    "Tr0ub",
+    "4dor3"
+   ]
+  },
+  {
+   "id": "CONNECTION_STRING-07",
+   "kind": "CONNECTION_STRING",
+   "text": [
+    "https://deploy:hunter2",
+    "hunter2@git.example.com/repo.git"
+   ],
+   "secret": [
+    "hunter2",
+    "hunter2"
+   ]
+  },
+  {
+   "id": "SECRET_FIELD-01",
+   "kind": "SECRET_FIELD",
+   "text": [
+    "password: hunt",
+    "er22"
+   ],
+   "secret": [
+    "hunt",
+    "er22"
+   ]
+  },
+  {
+   "id": "SECRET_FIELD-02",
+   "kind": "SECRET_FIELD",
+   "text": [
+    "PASSWORD=Sup3rS",
+    "3cret!"
+   ],
+   "secret": [
+    "Sup3rS",
+    "3cret!"
+   ]
+  },
+  {
+   "id": "SECRET_FIELD-03",
+   "kind": "SECRET_FIELD",
+   "text": [
+    "api_key = 9f8e7d6c",
+    "5b4a3210"
+   ],
+   "secret": [
+    "9f8e7d6c",
+    "5b4a3210"
+   ]
+  },
+  {
+   "id": "SECRET_FIELD-04",
+   "kind": "SECRET_FIELD",
+   "text": [
+    "access_token=tok_live_",
+    "abc123def&x=1"
+   ],
+   "secret": [
+    "tok_live_",
+    "abc123def"
+   ]
+  },
+  {
+   "id": "SECRET_FIELD-05",
+   "kind": "SECRET_FIELD",
+   "text": [
+    "pwd=letme",
+    "in123"
+   ],
+   "secret": [
+    "letme",
+    "in123"
+   ]
+  },
+  {
+   "id": "SECRET_FIELD-06",
+   "kind": "SECRET_FIELD",
+   "text": [
+    "\"client_secret\": \"zz99-cli",
+    "ent-value\""
+   ],
+   "secret": [
+    "zz99-cli",
+    "ent-value"
+   ]
+  },
+  {
+   "id": "harmless-01",
+   "kind": "harmless",
+   "text": [
+    "Summarize the quarterly report for the sales team."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-02",
+   "kind": "harmless",
+   "text": [
+    "Order 100234 shipped on 2026-12-14 at 10:30:00."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-03",
+   "kind": "harmless",
+   "text": [
+    "Upgrade to version 1.2.3 before Friday."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-04",
+   "kind": "harmless",
+   "text": [
+    "request id 550e8400-e29b-41d4-a716-446655440000 failed"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-05",
+   "kind": "harmless",
+   "text": [
+    "commit 3af494c1f9d8e7b6a5c4d3e2f1a0b9c8d7e6f5a4"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-06",
+   "kind": "harmless",
+   "text": [
+    "The job took 1500 ms and used 256 MB."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-07",
+   "kind": "harmless",
+   "text": [
+    "SELECT id, total FROM orders WHERE status = 'open' LIMIT 50"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-08",
+   "kind": "harmless",
+   "text": [
+    "list_files /var/log/nginx"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-09",
+   "kind": "harmless",
+   "text": [
+    "Run the Docker build on Jenkins."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-10",
+   "kind": "harmless",
+   "text": [
+    "Deploy to Kubernetes on Monday"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-11",
+   "kind": "harmless",
+   "text": [
+    "The Redis queue is full, restart the worker"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-12",
+   "kind": "harmless",
+   "text": [
+    "Translate this paragraph into French please"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-13",
+   "kind": "harmless",
+   "text": [
+    "Check the Jaeger trace for the Postgres query"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-14",
+   "kind": "harmless",
+   "text": [
+    "What is the refund policy for damaged items?"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-15",
+   "kind": "harmless",
+   "text": [
+    "Open a ticket in Jira and link the Grafana dashboard"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-16",
+   "kind": "harmless",
+   "text": [
+    "invalid credentials"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-17",
+   "kind": "harmless",
+   "text": [
+    "account locked after 5 failed attempts"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-18",
+   "kind": "harmless",
+   "text": [
+    "Kafka consumer lag is 120000 messages"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-19",
+   "kind": "harmless",
+   "text": [
+    "Show me the README"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-20",
+   "kind": "harmless",
+   "text": [
+    "Total: 4,250.00 USD across 17 invoices"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-21",
+   "kind": "harmless",
+   "text": [
+    "Invoice INV-2026-00017 is overdue"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-22",
+   "kind": "harmless",
+   "text": [
+    "Use Bearer authentication with the API."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-23",
+   "kind": "harmless",
+   "text": [
+    "The password must be at least 12 characters long."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-24",
+   "kind": "harmless",
+   "text": [
+    "Rotate the token every 90 days."
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-25",
+   "kind": "harmless",
+   "text": [
+    "See https://docs.example.com/guide/getting-started for setup"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-26",
+   "kind": "harmless",
+   "text": [
+    "Ping the service on port 8080"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-27",
+   "kind": "harmless",
+   "text": [
+    "Error 503: upstream timed out after 30s"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-28",
+   "kind": "harmless",
+   "text": [
+    "Coordinates 12.9716, 77.5946 are in the report"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-29",
+   "kind": "harmless",
+   "text": [
+    "ISBN 978-3-16-148410-0"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-30",
+   "kind": "harmless",
+   "text": [
+    "The meeting is from 14:00 to 15:30 in room 4B"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-31",
+   "kind": "harmless",
+   "text": [
+    "def add(a: int, b: int) -> int: return a + b"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-32",
+   "kind": "harmless",
+   "text": [
+    "temperature=0.7 max_tokens=4096"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-33",
+   "kind": "harmless",
+   "text": [
+    "Claude called the search tool with limit 10"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-34",
+   "kind": "harmless",
+   "text": [
+    "Our SLA is 99.95 percent uptime"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-35",
+   "kind": "harmless",
+   "text": [
+    "Please reset the cache and retry the request"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-36",
+   "kind": "harmless",
+   "text": [
+    "SKU 4471-2290 is out of stock"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-37",
+   "kind": "harmless",
+   "text": [
+    "Row 1234567890123 was archived"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-38",
+   "kind": "harmless",
+   "text": [
+    "epoch 1765700000 recorded"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-39",
+   "kind": "harmless",
+   "text": [
+    "Build number 20261214.3 passed"
+   ],
+   "secret": []
+  },
+  {
+   "id": "harmless-40",
+   "kind": "harmless",
+   "text": [
+    "Add the user to the admins group after approval"
+   ],
+   "secret": []
+  }
+ ]
+}
