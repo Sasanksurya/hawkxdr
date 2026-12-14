@@ -20,10 +20,11 @@
 Post-release: integrations, README, hosted deploy, demo, interview prep
 
 ## Open after 1c
-- A dependency outage longer than about 15 s of retries (5 attempts from 1 s) dead-letters
-  the messages in flight, for example when Postgres is down. `dlq-replay` takes one ID at a
-  time. Consider longer retries, pausing consumption while Postgres is unreachable, or
-  replay-all.
+- A dependency outage longer than the retry window (4 to 8 minutes by default) dead-letters
+  the messages in flight, and `dlq-replay` takes one ID at a time. Consider pausing
+  consumption while Postgres is unreachable, or replay-all.
+- A message that crashes its worker every time is taken over up to 14 times, at least a
+  minute apart, before it is dead-lettered.
 - Backpressure measures the bus only. While the relay is stopped, `outbox` grows and intake
   still accepts.
 - One Redis holds nonces and the bus, without replication. `appendfsync always` costs

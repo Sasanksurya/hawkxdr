@@ -113,9 +113,11 @@ class WorkerSettings(_ProcessSettings):
     """Settings for a worker process."""
 
     worker_concurrency: int = Field(default=10, ge=1, le=1000)
-    worker_max_attempts: int = Field(default=5, ge=1)
+    # With the delays below, a failing message is retried for 4 to 8 minutes before it
+    # is dead-lettered, so a short dependency outage does not fill the queue.
+    worker_max_attempts: int = Field(default=14, ge=1)
     worker_retry_base_seconds: float = Field(default=1.0, gt=0)
-    worker_retry_max_seconds: float = Field(default=300.0, gt=0)
+    worker_retry_max_seconds: float = Field(default=60.0, gt=0)
     worker_handler_timeout_seconds: float = Field(default=15.0, gt=0)
     # A message idle this long belonged to a crashed worker and is taken over.
     worker_claim_idle_seconds: float = Field(default=60.0, gt=0)

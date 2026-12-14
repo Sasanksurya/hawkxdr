@@ -259,6 +259,18 @@ def test_backoff_doubles_within_its_jitter_up_to_the_maximum() -> None:
         assert ceiling / 2 <= backoff_delay(attempt, 1.0, 5.0) <= ceiling
 
 
+def test_default_retries_outlast_a_few_minutes_of_outage() -> None:
+    settings = WorkerSettings(database_url="postgresql+asyncpg://u:p@h/d", redis_url="redis://h")
+    base, maximum = settings.worker_retry_base_seconds, settings.worker_retry_max_seconds
+    ceilings = [
+        min(maximum, base * 2 ** (attempt - 1))
+        for attempt in range(1, settings.worker_max_attempts)
+    ]
+    # Jitter puts each wait between half its ceiling and the ceiling.
+    assert sum(ceilings) / 2 >= 4 * 60
+    assert sum(ceilings) <= 10 * 60
+
+
 def test_handler_registry_filters_by_type_and_refuses_duplicates() -> None:
     registry = HandlerRegistry()
 

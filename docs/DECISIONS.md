@@ -72,3 +72,4 @@
 | Backpressure is checked after authentication | Before it | Unauthenticated callers learn nothing about load. |
 | Heartbeat file healthcheck | HTTP server in relay and worker | No port or extra dependency. A dependency outage does not restart them. |
 | Role script is idempotent; `make roles` adds roles to an existing volume | Recreate the volume; give migrations `CREATEROLE` | Keeps data, and the owner stays unable to create roles. |
+| 14 attempts, delays doubling from 1 s to a 60 s cap (4 to 8 minutes) | 5 attempts (about 15 s); fewer, longer delays | A short outage should not dead-letter work, and a low cap resumes soon after recovery. A message that always fails takes longer to surface. |
