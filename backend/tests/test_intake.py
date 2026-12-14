@@ -295,13 +295,14 @@ async def test_timestamp_inside_tolerance_is_accepted(
 async def test_request_that_goes_stale_during_checks_is_401(
     client: httpx.AsyncClient, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    load, offset = signing.load_signing_secret, [0.0]
+    claim, offset = auth._claim_nonce, [0.0]
 
-    async def slow_load(*args: Any) -> str | None:
+    async def slow_claim(*args: Any) -> bool:
         offset[0] = 400
-        return await load(*args)
+        return await claim(*args)
 
-    monkeypatch.setattr(signing, "load_signing_secret", slow_load)
+    # After the first freshness check, so only the second one can refuse.
+    monkeypatch.setattr(auth, "_claim_nonce", slow_claim)
     monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: time.time() + offset[0]))
     assert await send(client, signer_for(tenant), encode()) == UNAUTHORIZED
 

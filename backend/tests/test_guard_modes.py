@@ -224,6 +224,8 @@ async def test_cached_settings_cost_no_query(blocking: ApiSettings, tenant: Tena
 
     assert sum("tenant_guard_settings" in statement for statement in statements) == 1
     assert sum("INSERT INTO guard_decisions" in statement for statement in statements) == 5
+    # One transaction to authenticate and one to record, plus the single settings read.
+    assert sum("set_config" in statement for statement in statements) == 11
 
 
 async def test_change_applies_within_the_ttl(
