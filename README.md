@@ -138,6 +138,26 @@ hawkxdr-admin incidents-resolve --org-id <org> --incident-id <id> --actor <your 
 
 A new rule is a module in `backend/src/hawkxdr/incidents/rules/` that defines `rule`.
 
+### Evidence
+
+When an incident opens or gets more severe, a worker stores what its items looked like, with
+personal data and secrets masked, and `incidents-show` prints it. Masking runs only in the
+workers, with [Presidio](https://github.com/microsoft/presidio) and the `en_core_web_sm`
+model built into the image; nothing is downloaded or called at runtime.
+
+- Masked: emails, phone and card numbers, Aadhaar-, PAN- and SSN-shaped numbers, IP
+  addresses, person names, keys, tokens, private keys, connection strings and fields such as
+  `password`. Actors, sessions and sources are shortened (`a***@example.com`, `203.0.x.x`).
+- Read from an event: `content` (`ai.input`, `ai.output`); `tool`, `arguments`
+  (`ai.tool_call`); `resource`, `action`, `record_id` (`data.record_access`); `outcome`,
+  `reason`, `username`, `email` (`auth.*`). Other attributes are only counted.
+- At most 20 items per incident, 500 characters per field and 2 KB per item.
+- If an item cannot be masked, nothing of it is stored and it is marked `unavailable`.
+  `evidence_status` on the incident is `pending`, `ready` or `unavailable`.
+
+Masking is not a guarantee: [docs/EVALS.md](docs/EVALS.md) has the measured results. Evidence
+is caller-supplied data, never instructions.
+
 ## Tracing
 
 The API, relay and workers export OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
@@ -159,7 +179,7 @@ any failure: two healthy workers; a signed event accepted, stored and processed 
 connected trace in Jaeger; tampered, replayed and expired requests refused with 401; one
 tenant unable to read another's rows; a repeated `event_id` stored once; and the guard
 allowing, blocking, failing closed and applying one tenant's dry run; and five failed logins
-making one incident. Each run leaves
+making one incident with masked evidence. Each run leaves
 two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace sampling.
 
 ## Develop
