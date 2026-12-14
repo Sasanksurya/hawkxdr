@@ -5,7 +5,7 @@ RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy
 # The OPA that Compose runs, so nothing needs installing.
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
-.PHONY: up down roles migrate gate test lint typecheck fmt policy
+.PHONY: up down roles migrate gate test lint typecheck fmt policy eval
 
 up:
 	$(COMPOSE) up -d --build
@@ -32,6 +32,10 @@ policy:
 	$(OPA) fmt --diff --fail /policies
 	$(OPA) check --strict /policies
 	$(OPA) test /policies
+
+# Runs the guard rules over the synthetic corpus and rewrites the numbers in docs/EVALS.md.
+eval:
+	HAWKXDR_WRITE_EVALS=1 $(UV) pytest tests/test_guard_rules.py -q -s
 
 lint:
 	$(UV) ruff check $(RUFF_PATHS)
