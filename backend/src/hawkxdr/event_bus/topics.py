@@ -2,7 +2,12 @@
 
 EVENTS_TOPIC = "events.received"
 GUARD_TOPIC = "guard.decisions"
-TOPICS = frozenset({EVENTS_TOPIC, GUARD_TOPIC})
+INCIDENTS_TOPIC = "incidents.events"
+TOPICS = frozenset({EVENTS_TOPIC, GUARD_TOPIC, INCIDENTS_TOPIC})
 
 GUARD_DECISION_TYPE = "guard.decision"
 """Envelope ``type`` of a guard decision: ``event_row_id`` is then the decision ID."""
+INCIDENT_OPENED_TYPE = "incident.opened"
+INCIDENT_ESCALATED_TYPE = "incident.escalated"
+INCIDENT_TYPES = frozenset({INCIDENT_OPENED_TYPE, INCIDENT_ESCALATED_TYPE})
+"""Envelope ``type`` of an incident change: ``event_row_id`` is then the incident ID."""

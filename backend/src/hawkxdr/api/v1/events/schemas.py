@@ -17,6 +17,7 @@ class EventType(StrEnum):
     """The kinds of event the platform accepts."""
 
     AUTH_LOGIN = "auth.login"
+    AUTH_LOGIN_FAILED = "auth.login_failed"
     DATA_RECORD_ACCESS = "data.record_access"
     AI_INPUT = "ai.input"
     AI_OUTPUT = "ai.output"
@@ -46,11 +47,15 @@ class EventIn(StrictModel):
     occurred_at: AwareDatetime
     actor: Actor
     session_id: Identifier | None = None
+    source: Identifier | None = None
+    """Where the request came from, such as an IP address. Failed logins are counted by it."""
     attributes: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _storable(self) -> "EventIn":
-        check_storable(self.model_dump(include={"event_id", "actor", "session_id", "attributes"}))
+        check_storable(
+            self.model_dump(include={"event_id", "actor", "session_id", "source", "attributes"})
+        )
         return self
 
     def attributes_size(self) -> int:

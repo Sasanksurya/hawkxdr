@@ -30,6 +30,8 @@ from hawkxdr.core.settings import (
 )
 from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
 from hawkxdr.guard.base import Enforcement, FailMode, TenantGuardSettings
+from hawkxdr.incidents import service as incidents
+from hawkxdr.incidents.base import Status
 from hawkxdr.tenants import guard_settings, service, signing
 
 app = typer.Typer(
@@ -206,6 +208,42 @@ def guard_settings_set(
         )
     )
     _print_guard_settings(current)
+
+
+IncidentId = Annotated[UUID, typer.Option("--incident-id", help="Incident ID.")]
+Actor = Annotated[str, typer.Option("--actor", help="Who is making the change.")]
+
+
+@app.command()
+def incidents_list(
+    org_id: OrgId,
+    status: Annotated[Status | None, typer.Option(help="Only this status.")] = None,
+    limit: Annotated[int, typer.Option(min=1, max=1000)] = 100,
+) -> None:
+    """List incidents, most recently active first, one JSON object per line."""
+    for incident in _run(lambda f: incidents.list_incidents(f, org_id, status, limit)):
+        # JSON escaping: correlation keys are data and may hold terminal control codes.
+        typer.echo(json.dumps(incident))
+
+
+@app.command()
+def incidents_show(org_id: OrgId, incident_id: IncidentId) -> None:
+    """Show one incident with the references of its items, as JSON."""
+    typer.echo(json.dumps(_run(lambda f: incidents.show(f, org_id, incident_id)), indent=2))
+
+
+@app.command()
+def incidents_ack(org_id: OrgId, incident_id: IncidentId, actor: Actor) -> None:
+    """Acknowledge an open incident."""
+    _run(lambda f: incidents.transition(f, org_id, incident_id, Status.ACKNOWLEDGED, actor))
+    typer.echo(f"acknowledged: {incident_id}")
+
+
+@app.command()
+def incidents_resolve(org_id: OrgId, incident_id: IncidentId, actor: Actor) -> None:
+    """Resolve an open or acknowledged incident. It cannot be reopened."""
+    _run(lambda f: incidents.transition(f, org_id, incident_id, Status.RESOLVED, actor))
+    typer.echo(f"resolved: {incident_id}")
 
 
 def _run_bus[T](operation: Callable[[EventBus], Awaitable[T]]) -> T:

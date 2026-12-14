@@ -18,8 +18,8 @@ from tests.conftest import Postgres, Tenant
 TABLES = sorted(Base.metadata.tables)
 # What the runtime role may not do at all, so that history cannot be rewritten or
 # settings removed without a record of it.
-NO_UPDATE = {"guard_settings_changes"}
-NO_DELETE = {"guard_settings_changes", "tenant_guard_settings"}
+NO_UPDATE = {"guard_settings_changes", "incident_items", "correlation_signals"}
+NO_DELETE = {"guard_settings_changes", "tenant_guard_settings", "incidents", "incident_items"}
 
 
 async def assert_refused(factory: SessionFactory, org_id: UUID, statement: str) -> None:

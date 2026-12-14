@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -32,11 +32,14 @@ from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import (
     ApiKey,
+    CorrelationSignal,
     Event,
     EventKey,
     EventProcessing,
     GuardDecisionRecord,
     GuardSettingsChange,
+    IncidentItem,
+    IncidentRecord,
     OutboxMessage,
     TenantGuardSettingsRecord,
 )
@@ -387,6 +390,37 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         )
         session.add(TenantGuardSettingsRecord(org_id=org_id))
         session.add(GuardSettingsChange(org_id=org_id, actor="seed", changes={}))
+        incident_id, seen_at = uuid4(), datetime.now(UTC)
+        session.add(
+            IncidentRecord(
+                id=incident_id,
+                org_id=org_id,
+                app_id=app_id,
+                rule_id="seed",
+                correlation_key="actor:seed",
+                title="seed",
+                severity="low",
+                active=False,
+                first_seen=seen_at,
+                last_seen=seen_at,
+                item_count=1,
+            )
+        )
+        await session.flush()
+        reference = {"org_id": org_id, "rule_id": "seed", "item_type": "event", "label": "t"}
+        session.add(
+            IncidentItem(incident_id=incident_id, item_id=uuid4(), seen_at=seen_at, **reference)
+        )
+        session.add(
+            CorrelationSignal(
+                app_id=app_id,
+                correlation_key="actor:seed",
+                item_id=uuid4(),
+                seen_at=seen_at,
+                severity="low",
+                **reference,
+            )
+        )
     async with tenant_session(factory, org_id) as session:
         assert await session.get(ApiKey, key.key_id) is not None
     return Tenant(org_id=org_id, app_id=app_id, key=key, secret=secret)

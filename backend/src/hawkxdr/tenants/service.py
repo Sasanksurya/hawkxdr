@@ -26,6 +26,17 @@ class TenantError(Exception):
     """An administrative operation was refused."""
 
 
+MAX_ACTOR_LENGTH = 200
+
+
+def clean_actor(actor: str) -> str:
+    """Return the self-declared name of who is making a change, or refuse it."""
+    actor = actor.strip()
+    if not actor or len(actor) > MAX_ACTOR_LENGTH or not actor.isprintable():
+        raise TenantError(f"actor must be 1 to {MAX_ACTOR_LENGTH} printable characters")
+    return actor
+
+
 @dataclass(frozen=True, slots=True)
 class IssuedKey:
     """A newly stored key together with its raw value, available only now."""

@@ -17,9 +17,7 @@ from hawkxdr.core.db.models import (
 )
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.guard.base import Enforcement, FailMode, TenantGuardSettings
-from hawkxdr.tenants.service import TenantError
-
-MAX_ACTOR_LENGTH = 200
+from hawkxdr.tenants.service import TenantError, clean_actor
 
 log = structlog.get_logger(__name__)
 
@@ -67,9 +65,7 @@ async def change(
 
     The history row is written in the same transaction as the change.
     """
-    actor = actor.strip()
-    if not actor or len(actor) > MAX_ACTOR_LENGTH or not actor.isprintable():
-        raise TenantError(f"actor must be 1 to {MAX_ACTOR_LENGTH} printable characters")
+    actor = clean_actor(actor)
     requested: dict[str, Any] = {
         name: value
         for name, value in (

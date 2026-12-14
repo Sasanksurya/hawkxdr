@@ -23,6 +23,7 @@ from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.process import heartbeat, pause
 from hawkxdr.core.settings import WorkerSettings
 from hawkxdr.event_bus import BusUnavailableError, Delivery, Envelope, EventBus
+from hawkxdr.incidents.engine import Correlator
 from hawkxdr.workers.outage import DatabaseUnavailableError, database_answers, is_outage
 from hawkxdr.workers.processing import PermanentError, process
 from hawkxdr.workers.registry import HandlerRegistry
@@ -56,6 +57,7 @@ class Worker:
         self._bus = bus
         self._sessions = sessions
         self._registry = registry
+        self._correlator = Correlator()
         self.name = f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(3)}"
         self._tasks: set[asyncio.Task[None]] = set()
         self._next_reclaim = 0.0
@@ -258,7 +260,9 @@ class Worker:
     async def _run_handlers(self, envelope: Envelope) -> bool:
         """Run ``process`` within the handler timeout."""
         settings = self._settings
-        work = asyncio.create_task(process(self._sessions, self._registry, envelope))
+        work = asyncio.create_task(
+            process(self._sessions, self._registry, self._correlator, envelope)
+        )
         try:
             done, _ = await asyncio.wait({work}, timeout=settings.worker_handler_timeout_seconds)
             if done:

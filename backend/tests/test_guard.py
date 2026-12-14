@@ -28,6 +28,7 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings
 from hawkxdr.event_bus import Envelope
 from hawkxdr.guard.base import FailMode
+from hawkxdr.incidents.engine import Correlator
 from hawkxdr.tenants import guard_settings, service
 from hawkxdr.workers import HandlerRegistry
 from hawkxdr.workers.processing import PermanentError, process
@@ -422,7 +423,7 @@ async def test_message_for_a_missing_decision_is_permanent(
         type="guard.decision",
     )
     with pytest.raises(PermanentError, match="guard decision not found"):
-        await process(factory, HandlerRegistry(), envelope)
+        await process(factory, HandlerRegistry(), Correlator(), envelope)
 
 
 async def test_content_is_kept_nowhere(
