@@ -38,6 +38,7 @@ from hawkxdr.core.db.models import (
     EventProcessing,
     GuardDecisionRecord,
     GuardSettingsChange,
+    IncidentEvidence,
     IncidentItem,
     IncidentRecord,
     OutboxMessage,
@@ -410,6 +411,17 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         reference = {"org_id": org_id, "rule_id": "seed", "item_type": "event", "label": "t"}
         session.add(
             IncidentItem(incident_id=incident_id, item_id=uuid4(), seen_at=seen_at, **reference)
+        )
+        session.add(
+            IncidentEvidence(
+                incident_id=incident_id,
+                item_id=uuid4(),
+                org_id=org_id,
+                item_type="event",
+                status="masked",
+                untrusted_fields={},
+                mask_counts={},
+            )
         )
         session.add(
             CorrelationSignal(

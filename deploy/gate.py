@@ -26,6 +26,7 @@ from hawkxdr_sdk import Event, HawkXDRClient, Signer
 
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("docker-compose.yml"))]
 API_URL = os.environ.get("HAWKXDR_URL", "http://127.0.0.1:8000")
+FAKE_EMAIL = "gate.victim@example.com"
 JAEGER_URL = os.environ.get("JAEGER_URL", "http://127.0.0.1:16686")
 PATH = "/v1/events"
 GUARD_PATH = "/v1/guard/check"
@@ -281,6 +282,7 @@ class Gate:
                 "occurred_at": datetime.now(UTC).isoformat(),
                 "actor": {"type": "user", "id": account},
                 "source": "203.0.113.7",
+                "attributes": {"reason": f"wrong password for {FAKE_EMAIL}"},
             }
             for _ in range(5)
         ]
@@ -302,6 +304,24 @@ class Gate:
         require(await count(a.org_id, items) == 5, "the incident does not hold the 5 logins")
         other = await count(self.tenant("B").org_id, query)
         require(other == 0, "tenant B has an incident from A's logins")
+
+    async def evidence(self) -> None:
+        """Mask the address in the evidence of the failed-login incident."""
+        a = self.tenant("A")
+        rows = (
+            "SELECT count(*) FROM incident_evidence e JOIN incidents n ON n.id = e.incident_id "
+            "WHERE n.rule_id = 'brute_force_login' AND n.evidence_status = 'ready' "
+            "AND e.status = 'masked'"
+        )
+
+        async def ready() -> bool:
+            return await count(a.org_id, rows) == 5
+
+        await eventually(ready, "the incident's evidence")
+        masked = f"{rows} AND e.untrusted_fields::text LIKE '%<EMAIL_ADDRESS>%'"
+        require(await count(a.org_id, masked) == 5, "the address was not replaced")
+        kept = f"{rows} AND e.untrusted_fields::text LIKE '%{FAKE_EMAIL}%'"
+        require(await count(a.org_id, kept) == 0, "the address is in the evidence")
 
     async def guard_allows(self) -> None:
         """Allow a normal input, by policy."""
@@ -434,6 +454,7 @@ async def main() -> int:
         ("tenant A cannot read tenant B", gate.isolated),
         ("duplicate event_id: stored once", gate.duplicate),
         ("5 failed logins: exactly one incident", gate.brute_force),
+        ("incident evidence is masked", gate.evidence),
         ("guard: normal input allowed", gate.guard_allows),
         ("guard: oversized content blocked by rule", gate.guard_blocks),
         ("guard: prompt injection blocked by rule", gate.guard_blocks_injection),

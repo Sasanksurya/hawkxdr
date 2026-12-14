@@ -20,6 +20,7 @@ from hawkxdr.core.db.models import (
     CorrelationSignal,
     Event,
     GuardDecisionRecord,
+    IncidentEvidence,
     IncidentItem,
     IncidentRecord,
     OutboxMessage,
@@ -54,6 +55,7 @@ async def failed_login(
     source: str | None = None,
     after: timedelta | None = None,
     app_id: UUID | None = None,
+    attributes: dict[str, Any] | None = None,
 ) -> Envelope:
     """Store a failed login as intake would, ``after`` now, and return its message."""
     values: dict[str, Any] = {}
@@ -64,7 +66,11 @@ async def failed_login(
         app_id=app_id or tenant.app_id,
         event_id=uuid4().hex,
         type="auth.login_failed",
-        payload={"actor": {"type": "user", "id": actor}, "source": source},
+        payload={
+            "actor": {"type": "user", "id": actor},
+            "source": source,
+            "attributes": attributes or {},
+        },
         **values,
     )
     async with tenant_session(factory, tenant.org_id) as session:
@@ -584,7 +590,13 @@ async def test_content_is_in_no_incident_row_message_span_or_log(
     async with tenant_session(factory, tenant.org_id) as session:
         rows = [
             row
-            for table in (IncidentRecord, IncidentItem, CorrelationSignal, OutboxMessage)
+            for table in (
+                IncidentRecord,
+                IncidentItem,
+                IncidentEvidence,
+                CorrelationSignal,
+                OutboxMessage,
+            )
             for row in await session.scalars(
                 text(f"SELECT row_to_json(t)::text FROM {table.__tablename__} t")
             )
