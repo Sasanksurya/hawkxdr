@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import typer.core
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.core.container import DockerContainer
@@ -100,6 +101,18 @@ def alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
     )
+
+
+@pytest.fixture(autouse=True)
+def plain_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make CLI output plain text of a fixed width, so it reads the same everywhere.
+
+    CI forces colour, and colour codes split words such as ``--actor``. Typer decides
+    that when it is imported, so Rich is switched off in Typer as well.
+    """
+    monkeypatch.setattr(typer.core, "HAS_RICH", False)
+    for name, value in (("NO_COLOR", "1"), ("TERM", "dumb"), ("COLUMNS", "200"), ("LINES", "50")):
+        monkeypatch.setenv(name, value)
 
 
 @pytest.fixture(scope="session")
