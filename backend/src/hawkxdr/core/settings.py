@@ -8,10 +8,11 @@ import re
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, RedisDsn, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, RedisDsn, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+FailMode = Literal["closed", "open"]
 
 
 class _EnvSettings(BaseSettings):
@@ -92,7 +93,27 @@ class EventBusSettings(LoggingSettings):
         return self
 
 
-class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings):
+class GuardSettings(_EnvSettings):
+    """The inline guard and the OPA server that decides for it."""
+
+    opa_url: AnyHttpUrl
+    # One decision, including waiting for a pooled connection.
+    opa_timeout_seconds: float = Field(default=0.1, gt=0, le=10)
+    # What a check answers when OPA cannot: "closed" blocks, "open" allows.
+    guard_fail_mode: FailMode = "closed"
+    # Larger content is blocked by policy.
+    guard_max_content_bytes: int = Field(default=32_768, ge=1)
+    # Larger requests are refused with 413 before anything reads them.
+    guard_max_body_bytes: int = Field(default=262_144, ge=1)
+
+    @model_validator(mode="after")
+    def _oversized_content_reaches_the_policy(self) -> Self:
+        if self.guard_max_content_bytes >= self.guard_max_body_bytes:
+            raise ValueError("GUARD_MAX_CONTENT_BYTES must be below GUARD_MAX_BODY_BYTES")
+        return self
+
+
+class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings, GuardSettings):
     """Settings for the HTTP API process."""
 
     api_host: str = "127.0.0.1"

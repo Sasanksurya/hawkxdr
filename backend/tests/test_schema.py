@@ -77,6 +77,28 @@ async def test_partition_cannot_be_queried_directly(
             await connection.execute(text(f"SELECT * FROM {partition}"))
 
 
+async def test_guard_decisions_are_partitioned_like_events(
+    engine: AsyncEngine, owner: AsyncEngine
+) -> None:
+    async with owner.begin() as connection:
+        await connection.execute(text("SELECT public.ensure_partitions(3)"))
+        partitions = list(
+            await connection.scalars(
+                text(
+                    "SELECT inhrelid::regclass::text FROM pg_inherits "
+                    "WHERE inhparent = 'public.guard_decisions'::regclass"
+                )
+            )
+        )
+    assert len(partitions) >= 4
+    async with engine.connect() as connection:
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await connection.execute(text(f"SELECT * FROM {min(partitions)}"))
+    async with engine.connect() as connection:
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await connection.execute(text("SELECT public.ensure_partitions(1)"))
+
+
 async def test_updated_at_advances(factory: SessionFactory, tenant: Tenant) -> None:
     async with tenant_session(factory, tenant.org_id) as session:
         organization = await session.get_one(Organization, tenant.org_id)
@@ -88,7 +110,8 @@ async def test_updated_at_advances(factory: SessionFactory, tenant: Tenant) -> N
 
 def _differences(connection: Connection) -> list[Any]:
     def include(obj: object, name: str | None, type_: str, *_: object) -> bool:
-        return not (type_ == "table" and name is not None and name.startswith("events_y"))
+        partitions = ("events_y", "guard_decisions_y")
+        return not (type_ == "table" and name is not None and name.startswith(partitions))
 
     context = MigrationContext.configure(connection, opts={"include_object": include})
     return list(compare_metadata(context, Base.metadata))

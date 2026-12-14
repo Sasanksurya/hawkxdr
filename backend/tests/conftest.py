@@ -20,12 +20,19 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.core.container import DockerContainer
-from testcontainers.core.wait_strategies import LogMessageWaitStrategy
+from testcontainers.core.wait_strategies import HttpWaitStrategy, LogMessageWaitStrategy
 
 from hawkxdr.api.app import create_app
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
-from hawkxdr.core.db.models import ApiKey, Event, EventKey, EventProcessing, OutboxMessage
+from hawkxdr.core.db.models import (
+    ApiKey,
+    Event,
+    EventKey,
+    EventProcessing,
+    GuardDecisionRecord,
+    OutboxMessage,
+)
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings, DatabaseSettings
 from hawkxdr.tenants import service, signing
@@ -34,6 +41,20 @@ BACKEND = Path(__file__).resolve().parents[1]
 INIT_SCRIPT = BACKEND.parent / "deploy" / "postgres" / "init-roles.sh"
 DATABASE = "hawkxdr"
 MASTER_KEY = secrets.token_hex(32)
+POLICIES = BACKEND.parent / "policies"
+# Also named in deploy/docker-compose.yml, the Makefile and CI; a test compares them.
+OPA_IMAGE = "openpolicyagent/opa:1.23.2"
+# As Compose runs it.
+OPA_ARGS = (
+    "run",
+    "--server",
+    "--addr=0.0.0.0:8181",
+    "--authorization=basic",
+    "--log-level=error",
+    "--skip-version-check",
+    "--ignore=*_test.rego",
+    "/policies",
+)
 
 
 @dataclass(frozen=True)
@@ -127,15 +148,46 @@ def redis_url() -> Iterator[str]:
         yield f"redis://{container.get_container_host_ip()}:{container.get_exposed_port(6379)}/0"
 
 
+@contextmanager
+def opa_server(policies: Path = POLICIES) -> Iterator[tuple[str, DockerContainer]]:
+    """Run OPA over ``policies`` and yield its URL."""
+    container = (
+        DockerContainer(OPA_IMAGE)
+        .with_command(list(OPA_ARGS))
+        .with_volume_mapping(str(policies), "/policies", "ro")
+        .with_exposed_ports(8181)
+        .waiting_for(HttpWaitStrategy(8181, "/health").for_status_code(200))
+    )
+    with container:
+        host = container.get_container_host_ip()
+        yield f"http://{host}:{container.get_exposed_port(8181)}", container
+
+
+@pytest.fixture(scope="session")
+def opa() -> Iterator[tuple[str, DockerContainer]]:
+    with opa_server() as server:
+        yield server
+
+
+@pytest.fixture(scope="session")
+def opa_url(opa: tuple[str, DockerContainer]) -> str:
+    return opa[0]
+
+
 @pytest.fixture
 def database_settings(postgres: Postgres) -> DatabaseSettings:
     return DatabaseSettings(database_url=postgres.app_url)
 
 
 @pytest.fixture
-def api_settings(postgres: Postgres, redis_url: str) -> ApiSettings:
+def api_settings(postgres: Postgres, redis_url: str, opa_url: str) -> ApiSettings:
     return ApiSettings(
-        database_url=postgres.app_url, redis_url=redis_url, hawkxdr_master_key=MASTER_KEY
+        database_url=postgres.app_url,
+        redis_url=redis_url,
+        hawkxdr_master_key=MASTER_KEY,
+        opa_url=opa_url,
+        # Generous, so a busy test machine does not turn a decision into an engine error.
+        opa_timeout_seconds=5.0,
     )
 
 
@@ -211,6 +263,18 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         session.add(EventKey(org_id=org_id, app_id=app_id, event_id=event_id))
         session.add(OutboxMessage(org_id=org_id, topic="t", payload={}))
         session.add(EventProcessing(org_id=org_id, event_row_id=uuid4()))
+        session.add(
+            GuardDecisionRecord(
+                org_id=org_id,
+                app_id=app_id,
+                stage="input",
+                action="allow",
+                engine_error=False,
+                matches=[],
+                content_sha256="0" * 64,
+                content_length=0,
+            )
+        )
     async with tenant_session(factory, org_id) as session:
         assert await session.get(ApiKey, key.key_id) is not None
     return Tenant(org_id=org_id, app_id=app_id, key=key, secret=secret)

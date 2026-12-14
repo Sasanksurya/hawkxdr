@@ -18,7 +18,8 @@ from pydantic import ValidationError
 
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
-from hawkxdr.core.db.partitions import MONTHS_AHEAD, ensure_events_partitions
+from hawkxdr.core.db.partitions import MONTHS_AHEAD
+from hawkxdr.core.db.partitions import ensure_partitions as create_partitions
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import (
     CryptoSettings,
@@ -223,7 +224,7 @@ async def _maintain(owner_url: str, months_ahead: int, interval: int) -> None:
     while not stop.is_set():
         delay = interval
         try:
-            await ensure_events_partitions(owner_url, months_ahead)
+            await create_partitions(owner_url, months_ahead)
             log.info("events_partitions_ensured", months_ahead=months_ahead)
         except Exception:
             log.exception("events_partitions_failed")
@@ -243,7 +244,7 @@ def ensure_partitions(
     url = _settings(MigrationSettings).migration_database_url.get_secret_value()
     configure_logging(_settings(LoggingSettings).log_level)
     if interval_seconds is None:
-        asyncio.run(ensure_events_partitions(url, months_ahead))
+        asyncio.run(create_partitions(url, months_ahead))
         typer.echo(f"partitions ensured: current month + {months_ahead}")
     else:
         asyncio.run(_maintain(url, months_ahead, interval_seconds))

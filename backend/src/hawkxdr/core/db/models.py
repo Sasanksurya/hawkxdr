@@ -181,3 +181,37 @@ class EventProcessing(Timestamps, Base):
     org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
     event_row_id: Mapped[UUID] = mapped_column(primary_key=True)
     processed_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class GuardDecisionRecord(Base):
+    """One inline guard decision, range-partitioned by month on ``created_at``.
+
+    The checked content is never stored, only its SHA-256 and length.
+    """
+
+    __tablename__ = "guard_decisions"
+    __table_args__ = (
+        _app_fk(),
+        Index(None, "org_id", "app_id", "created_at"),
+        Index(None, "org_id", "action", "created_at"),
+        {"postgresql_partition_by": "RANGE (created_at)"},
+    )
+
+    # The partition key must be part of the primary key.
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, default=uuid4, server_default=text("gen_random_uuid()")
+    )
+    created_at: Mapped[datetime] = mapped_column(primary_key=True, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    stage: Mapped[str] = mapped_column(String(16))
+    action: Mapped[str] = mapped_column(String(16))
+    engine_error: Mapped[bool]
+    matches: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    content_length: Mapped[int] = mapped_column(Integer)
+    """Bytes of UTF-8."""
+    tool_name: Mapped[str | None] = mapped_column(String(200))
+    session_id: Mapped[str | None] = mapped_column(String(200))
+    actor_id: Mapped[str | None] = mapped_column(String(200))

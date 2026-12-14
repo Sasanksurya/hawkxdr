@@ -40,6 +40,7 @@ async def test_readyz_is_503_when_a_dependency_is_down(
     values = {
         "database_url": api_settings.database_url,
         "redis_url": api_settings.redis_url,
+        "opa_url": api_settings.opa_url,
         "hawkxdr_master_key": api_settings.hawkxdr_master_key,
         field: url,
     }
@@ -83,13 +84,14 @@ async def test_shutdown_closes_pools(api_settings: ApiSettings) -> None:
     assert engine.pool is not pool  # dispose() replaces the pool
 
 
-@pytest.mark.parametrize("missing", ["DATABASE_URL", "REDIS_URL", "HAWKXDR_MASTER_KEY"])
+@pytest.mark.parametrize("missing", ["DATABASE_URL", "REDIS_URL", "HAWKXDR_MASTER_KEY", "OPA_URL"])
 def test_missing_required_variable_fails_fast(
     monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", DOWN_DATABASE)
     monkeypatch.setenv("REDIS_URL", DOWN_REDIS)
     monkeypatch.setenv("HAWKXDR_MASTER_KEY", MASTER_KEY)
+    monkeypatch.setenv("OPA_URL", "http://127.0.0.1:1")
     monkeypatch.delenv(missing)
     with pytest.raises(ValidationError, match=missing.lower()):
         ApiSettings()

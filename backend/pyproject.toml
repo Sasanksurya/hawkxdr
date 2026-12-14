@@ -9,6 +9,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "cryptography>=51.0.1",
     "fastapi>=0.168.0",
+    "httpx>=0.29.0",
     "opentelemetry-exporter-otlp-proto-http>=1.46.1",
     "opentelemetry-instrumentation-fastapi>=0.67b1",
     "opentelemetry-instrumentation-redis>=0.67b1",
@@ -71,7 +72,6 @@ filterwarnings = ["error"]
 [dependency-groups]
 dev = [
     "asyncpg-stubs>=0.32.0",
-    "httpx>=0.29.0",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",

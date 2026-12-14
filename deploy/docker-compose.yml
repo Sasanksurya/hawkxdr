@@ -66,6 +66,34 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Decides for the inline guard. Not published, and its API serves only the guard
+  # decision and health. It reads policies/ at start; restart it after a change.
+  opa:
+    image: openpolicyagent/opa:1.23.2
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --authorization=basic
+      - --log-level=error
+      - --skip-version-check
+      - --ignore=*_test.rego
+      - /policies
+    volumes:
+      - ../policies:/policies:ro
+    healthcheck:
+      # The image has no shell or curl. `=`, because a false `==` still exits 0.
+      test:
+        - CMD
+        - /opa
+        - eval
+        - --fail
+        - 'http.send({"method": "get", "url": "http://127.0.0.1:8181/health"}).status_code = 200'
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # Local trace viewer: http://127.0.0.1:16686. Traces are kept in memory only.
   jaeger:
     image: jaegertracing/jaeger:2.23.0
@@ -111,6 +139,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
       HAWKXDR_MASTER_KEY_VERSION: ${HAWKXDR_MASTER_KEY_VERSION:-1}
+      OPA_URL: http://opa:8181
+      OPA_TIMEOUT_SECONDS: ${OPA_TIMEOUT_SECONDS:-0.1}
+      GUARD_FAIL_MODE: ${GUARD_FAIL_MODE:-closed}
+      GUARD_MAX_CONTENT_BYTES: ${GUARD_MAX_CONTENT_BYTES:-32768}
+      GUARD_MAX_BODY_BYTES: ${GUARD_MAX_BODY_BYTES:-262144}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "127.0.0.1:8000:8000"
@@ -118,6 +151,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      opa:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully

@@ -12,7 +12,6 @@ from hawkxdr.api.resources import Resources
 from hawkxdr.core.signing import expected_signature
 from hawkxdr.tenants import service, signing
 
-REQUIRED_SCOPE = "events:write"
 # Extra nonce lifetime, for clock differences between API replicas.
 NONCE_MARGIN_SECONDS = 60
 
@@ -72,7 +71,7 @@ async def _claim_nonce(resources: Resources, key: str) -> bool:
 
 
 async def authenticate(
-    request: Request, resources: Resources, api_key: str | None, body: bytes
+    request: Request, resources: Resources, api_key: str | None, body: bytes, *, scope: str
 ) -> service.VerifiedKey:
     """Verify API key, scope, timestamp, signature and nonce, in that order.
 
@@ -88,8 +87,8 @@ async def authenticate(
     identity = await service.verify_api_key(resources.sessions, api_key)
     if identity is None:
         raise Rejected("API key unknown, revoked or expired")
-    if REQUIRED_SCOPE not in identity.scopes:
-        raise Rejected(f"API key lacks scope {REQUIRED_SCOPE}")
+    if scope not in identity.scopes:
+        raise Rejected(f"API key lacks scope {scope}")
     tolerance = resources.settings.signature_tolerance_seconds
     _require_fresh(timestamp, tolerance)
     secret = await signing.load_signing_secret(

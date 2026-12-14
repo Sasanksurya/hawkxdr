@@ -34,6 +34,8 @@ class Pipeline:
     redis_url: str
     stream: str
     heartbeat: Path
+    # Only guard checks call OPA; tests of those pass the running server.
+    opa_url: str = "http://127.0.0.1:1"
 
     def _bus_values(self) -> dict[str, Any]:
         return {"redis_url": self.redis_url, "event_stream": self.stream}
@@ -42,6 +44,7 @@ class Pipeline:
         values = {
             "database_url": self.postgres.app_url,
             "hawkxdr_master_key": MASTER_KEY,
+            "opa_url": self.opa_url,
             **self._bus_values(),
             **changes,
         }

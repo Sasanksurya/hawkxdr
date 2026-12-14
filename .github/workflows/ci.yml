@@ -19,8 +19,30 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with:
+          version: 1.23.2
+      - run: opa fmt --diff --fail policies
+        working-directory: .
+      - run: opa check --strict policies
+        working-directory: .
+      - run: opa test policies
+        working-directory: .
       - run: uv sync --locked
       - run: uv run ruff check --config pyproject.toml . ../sdk ../examples ../deploy
       - run: uv run ruff format --check --config pyproject.toml . ../sdk ../examples ../deploy
       - run: uv run mypy
+      # Pulled first, with retries: a slow pull during a test can time out the Docker client.
+      - name: Pull test images
+        run: |
+          ryuk=$(uv run python -c \
+            'from testcontainers.core.config import testcontainers_config as c; print(c.ryuk_image)')
+          for image in postgres:16 redis:7 openpolicyagent/opa:1.23.2 "$ryuk"; do
+            for attempt in 1 2 3; do
+              docker pull --quiet "$image" && continue 2
+              sleep $((attempt * 10))
+            done
+            echo "could not pull $image" >&2
+            exit 1
+          done
       - run: uv run pytest
