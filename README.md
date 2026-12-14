@@ -55,6 +55,23 @@ the Python client. With `HAWKXDR_API_KEY`, `HAWKXDR_KEY_ID` and `HAWKXDR_SIGNING
 uv run --no-project --python 3.12 --with ./sdk python examples/send_event.py
 ```
 
+### Failed logins
+
+Send an `auth.login_failed` event for every failed sign-in:
+
+| Field | Content |
+|---|---|
+| `actor.id` | The account that was tried. |
+| `source` | Where the attempt came from, such as an IP address. Optional, but without it one source trying many accounts is not seen. |
+
+Never put the password or token that was tried anywhere in an event. Correlation reads only
+these two fields, not `attributes`. Failed authentication against HawkXDR's own API keys is
+not counted yet.
+
+```bash
+uv run --no-project --python 3.12 --with ./sdk python examples/failed_login.py
+```
+
 ## Processing
 
 `relay` publishes stored events to Redis Streams and `worker` processes them (two by default;
@@ -100,6 +117,27 @@ hawkxdr-admin guard-settings-set --org-id <org> --actor <your name> --dry-run
 | `--dry-run` / `--no-dry-run` | off | Always answers `allow`, and says in `would_have_action` what it would have been. |
 | `--kill-switch` / `--no-kill-switch` | off | Runs no rule and answers `allow`; checks are still recorded, as bypassed. |
 
+## Incidents
+
+| Rule | Opens when | Severity |
+|---|---|---|
+| `brute_force_login` | 5 failed logins for one actor, or from one source, within 5 minutes | high, critical from the 20th |
+| `repeated_guard_blocks` | 5 blocked checks by one actor or session within 10 minutes | medium |
+| `critical_single_match` | one check matches a leaked provider key, private key or connection string | critical |
+
+Later items join the incident until the rule's window passes with none (1 hour for critical
+matches) or someone resolves it. Statuses go `open` → `acknowledged` → `resolved`, or `open` →
+`resolved`, and never back.
+
+```bash
+hawkxdr-admin incidents-list --org-id <org> --status open
+hawkxdr-admin incidents-show --org-id <org> --incident-id <id>
+hawkxdr-admin incidents-ack --org-id <org> --incident-id <id> --actor <your name>
+hawkxdr-admin incidents-resolve --org-id <org> --incident-id <id> --actor <your name>
+```
+
+A new rule is a module in `backend/src/hawkxdr/incidents/rules/` that defines `rule`.
+
 ## Tracing
 
 The API, relay and workers export OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
@@ -120,7 +158,8 @@ make bench-guard   # guard latency against the running stack, written to docs/EV
 any failure: two healthy workers; a signed event accepted, stored and processed once, with a
 connected trace in Jaeger; tampered, replayed and expired requests refused with 401; one
 tenant unable to read another's rows; a repeated `event_id` stored once; and the guard
-allowing, blocking, failing closed and applying one tenant's dry run. Each run leaves
+allowing, blocking, failing closed and applying one tenant's dry run; and five failed logins
+making one incident. Each run leaves
 two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace sampling.
 
 ## Develop

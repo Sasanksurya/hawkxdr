@@ -17,7 +17,11 @@
     SDK `client.guard.check`, `make bench-guard`, one more gate check
   - [x] 2d test Postgres fixture waits for a real login before migrating; Alembic errors
     are shown
-- [ ] 3 Incidents + alerts
+- [ ] 3 Incidents + alerts — gate: 5 failed logins = 1 incident and 1 alert
+  - [x] 3a incidents and correlation (three rules, `incidents.events` topic, admin CLI, one
+    more gate check)
+  - [ ] 3b PII-masked evidence
+  - [ ] 3c Slack and webhook alerts
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
 - [ ] 6 Approve/execute/verify/audit
@@ -87,3 +91,16 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 ## Open after 2d
 - The fix has not run on GitHub CI (not pushed). The race was reproduced locally, with the
   Postgres container limited to 0.1 CPU (`tests/stress_postgres_start.py`).
+
+## Open after 3a
+- `correlation_signals` rows of a key that never recurs are not pruned, and incidents are
+  never pruned (9).
+- Failed authentication against the platform's own API keys is not counted.
+- Nothing consumes `incidents.events` yet; workers acknowledge it (3c).
+- Upgrade workers before the relay: an older worker dead-letters incident messages, and an
+  older relay dead-letters their outbox rows.
+- Incident outbox rows count toward `OUTBOX_INTAKE_LIMIT`.
+- Rule thresholds and windows are constants, the same for every organization.
+- The API's database role can change incidents, as the CLI shares it; transitions are
+  enforced by the code and are not hash chained (6).
+- CI changes for 3a have not run on GitHub (not pushed).
