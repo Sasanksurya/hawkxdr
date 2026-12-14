@@ -7,12 +7,14 @@
 - [x] 1d OpenTelemetry + gate check (`make gate` passes, 2 workers)
 
 ## Stages 2–10
-- [ ] 2 Inline guard + detection
+- [x] 2 Inline guard + detection — gate: each attack blocked, normal traffic passes, guard p99
+  measured (the 50 ms target is **not met**, see below)
   - [x] 2a OPA policy engine + `POST /v1/guard/check` (scope `guard:check`, fail closed,
     decisions stored without content, `make policy`, guard checks in `make gate`)
   - [x] 2b detection rules for five attacks (prompt injection, tool misuse, access control,
     leaked secrets, PII), tag registry, synthetic corpus, `make eval`, one more gate check
-  - [ ] 2c per-tenant fail mode + latency measurement
+  - [x] 2c per-organization guard modes (block/alert_only, fail mode, dry run, kill switch),
+    SDK `client.guard.check`, `make bench-guard`, one more gate check
 - [ ] 3 Incidents + alerts
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
@@ -46,13 +48,11 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - `make gate` leaves its two tenants behind; there is no command to delete a tenant.
 
 ## Open after 2a
-- Guard latency is not measured; the p99 target of 50 ms is checked in 2c.
 - Guard rows count toward `OUTBOX_INTAKE_LIMIT`: with the relay stopped, guard traffic alone
   can make `/v1/events` answer 503, while checks keep being accepted.
 - `guard_decisions` is never pruned (9). `hawkxdr_app` can update and delete it (6).
 - A rule's `reason` must not quote input; only review enforces that.
 - OPA reads `policies/` at start; restart it to apply a change.
-- The SDK has no guard method; callers sign requests with `Signer`.
 - CI changes for 2a have not run on GitHub (not pushed).
 
 
@@ -62,11 +62,22 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - The rules are English-only regexes: paraphrases, other languages, spelled-out data and
   encoded payloads get through. Base64 and hex are flagged, never decoded.
 - Rules and corpus share an author; there is no external benchmark yet (5).
-- Latency (2c): single requests on one dev machine took about 2 ms for a short input, 12 ms
-  for 32 KB and 25 ms with 240 KB of tool arguments more. Text full of trigger words costs
-  more, about 50-70 ms. None of this is a p99 under load.
 - Tool arguments are scanned up to the request body limit; only `content` has a lower limit.
 - Card numbers are not Luhn-checked and Aadhaar digits not Verhoeff-checked, so long
   numbers raise alerts.
 - OPA reads `policies/` at start: restart it (`docker compose restart opa`) before `make gate`.
 - CI changes for 2b have not run on GitHub (not pushed).
+
+## Open after 2c
+- Guard p99 is far over the 50 ms target at concurrency 10 and around it one check at a time
+  (`docs/EVALS.md`). Not tried, each with a trade-off: one auth transaction instead of two,
+  dropping `pool_pre_ping`, lower trace sampling, caching API keys and secrets.
+- Under that load some checks hit `OPA_TIMEOUT_SECONDS` (100 ms) and, failing closed, block
+  normal content (0.1 to 0.5% measured).
+- The first check after a start is slow (about 230 ms seen) and can pass the SDK's 0.5 s
+  timeout on a busy machine; seen once.
+- The API's database role can change guard settings, as the CLI shares it.
+- `guard_settings_changes` is not hash chained, and `--actor` is not verified (6, 7).
+- No command shows the change history.
+- No per-application overrides.
+- CI changes for 2c have not run on GitHub (not pushed).
