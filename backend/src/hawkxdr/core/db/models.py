@@ -1,0 +1,154 @@
+"""ORM models. The schema itself is defined by the Alembic migrations."""
+
+from datetime import datetime
+from typing import Any, ClassVar
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+NAMING_CONVENTION = {
+    "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_N_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    """Declarative base with stable constraint names."""
+
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
+    type_annotation_map: ClassVar[dict[Any, Any]] = {datetime: DateTime(timezone=True)}
+
+
+class Timestamps:
+    """``created_at`` / ``updated_at``; a database trigger maintains ``updated_at``."""
+
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class UuidPrimaryKey:
+    """Random UUID primary key."""
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, default=uuid4, server_default=text("gen_random_uuid()")
+    )
+
+
+def _org_fk() -> Mapped[UUID]:
+    return mapped_column(ForeignKey("organizations.id"))
+
+
+def _app_fk() -> ForeignKeyConstraint:
+    # Composite, so a row cannot point at another tenant's application.
+    # Foreign key checks are not subject to row-level security.
+    return ForeignKeyConstraint(["org_id", "app_id"], ["applications.org_id", "applications.id"])
+
+
+class Organization(UuidPrimaryKey, Timestamps, Base):
+    """A tenant."""
+
+    __tablename__ = "organizations"
+
+    name: Mapped[str] = mapped_column(String(200))
+
+
+class Application(UuidPrimaryKey, Timestamps, Base):
+    """A monitored application belonging to one organization."""
+
+    __tablename__ = "applications"
+    __table_args__ = (UniqueConstraint("org_id", "id"), UniqueConstraint("org_id", "name"))
+
+    org_id: Mapped[UUID] = _org_fk()
+    name: Mapped[str] = mapped_column(String(200))
+
+
+class ApiKey(UuidPrimaryKey, Timestamps, Base):
+    """A hashed ingestion credential. The raw key is never stored."""
+
+    __tablename__ = "api_keys"
+    __table_args__ = (
+        _app_fk(),
+        Index(None, "key_prefix"),
+        Index(None, "org_id", "app_id"),
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    name: Mapped[str] = mapped_column(String(200))
+    key_prefix: Mapped[str] = mapped_column(String(16))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    last_used_at: Mapped[datetime | None]
+    expires_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+
+
+class Event(Timestamps, Base):
+    """A received event, range-partitioned by month on ``received_at``."""
+
+    __tablename__ = "events"
+    __table_args__ = (
+        _app_fk(),
+        Index(None, "org_id", "app_id", "received_at"),
+        Index(None, "org_id", "type", "received_at"),
+        Index(None, "app_id", "event_id"),
+        {"postgresql_partition_by": "RANGE (received_at)"},
+    )
+
+    # The partition key must be part of the primary key.
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, default=uuid4, server_default=text("gen_random_uuid()")
+    )
+    received_at: Mapped[datetime] = mapped_column(primary_key=True, server_default=func.now())
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    event_id: Mapped[str] = mapped_column(String(200))
+    type: Mapped[str] = mapped_column(String(200))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class EventKey(Timestamps, Base):
+    """Idempotency ledger: ``event_id`` is unique per application.
+
+    A partitioned table cannot enforce this, so it lives in its own table.
+    """
+
+    __tablename__ = "event_keys"
+    __table_args__ = (_app_fk(), Index(None, "org_id", "app_id"))
+
+    app_id: Mapped[UUID] = mapped_column(primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    org_id: Mapped[UUID] = _org_fk()
+    received_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class OutboxMessage(UuidPrimaryKey, Timestamps, Base):
+    """A message to publish, written in the same transaction as the change."""
+
+    __tablename__ = "outbox"
+    __table_args__ = (
+        Index("ix_outbox_unpublished", "created_at", postgresql_where=text("published_at IS NULL")),
+        Index(None, "org_id", "created_at"),
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    topic: Mapped[str] = mapped_column(String(200))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    published_at: Mapped[datetime | None]
