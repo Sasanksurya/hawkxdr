@@ -112,3 +112,19 @@
 | `system.authz` serves only the guard decision and health; port not published | Open API | Anything on the network could otherwise replace the policy. |
 | Stage check and content size are policy rules; the API also validates the schema | API only | The size limit is policy (`block`, with a rule ID). A separate, larger body limit answers 413. |
 | Signed-request frame shared by both endpoints (`api/signed.py`) | Copy it | One set of refusals. Log events are now `request_unavailable` and `partition_missing`. |
+
+## Stage 2b
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| Rego regex rules on the blocking path | A classifier or LLM judge | Deterministic, testable, no network call, milliseconds, and no model that the checked text can talk to. It misses paraphrases and other languages. |
+| Block only what has few innocent readings: override and jailbreak phrases, chat markers, system prompt requests, traversal, command chaining, metadata URLs, admin-role arguments, keys, private keys, connection strings. Alert on the rest | Block on any match; alert only | A wrong block breaks a customer's application; a wrong alert costs a look. |
+| Planted tool instructions block at `tool_call` and alert at `input` | Block at both; a new tool-result stage | The same words at `input` may be a user's own question. No schema change. |
+| JWTs and bearer tokens block at `output` and alert elsewhere | Always block | Tool calls and input often carry a caller's own token. |
+| Tool descriptions and results are checked when sent as `content`; prompt injection rules read `tool_call` content too | New request fields | They are text a model acts on, and need no API change. |
+| Invisible characters are removed before matching; encoded text is flagged, not decoded | Decode base64 and hex in Rego | A failed decode under strict builtin errors would fail the whole check. |
+| Each rule lists words its pattern needs, checked with `contains` first | Run every pattern; one combined pattern | A 32 KB check fell from about 52 ms to 12 ms. A new pattern branch needs its word, which the rule tests and corpus cover. |
+| Brute force is not an inline rule | Keep counters in OPA or Redis on the guard path | It is many failures over time, and one request cannot show it. Detection does it from events (3). |
+| PII is regex here; Presidio only for masking later | Presidio on the blocking path | Presidio loads NLP models and adds tens of milliseconds or more; stage 3 masks asynchronously. PII only alerts, and not at `input`. |
+| Tags live in `tags.rego`, attached by the entry point, with a list of allowed tags | Tags written in each rule; a rule looking up its own tags | One place to audit. A failed lookup inside a rule would silently switch the rule off. `baseline.invalid_stage` has no honest tag and is listed as untagged. |
+| ATLAS 2026.11 and OWASP LLM 2025 IDs | Older ATLAS IDs | `AML.T0056` and `AML.T0057` moved to `AML.T0085.003` and `AML.T0085.002`. |

@@ -10,7 +10,8 @@
 - [ ] 2 Inline guard + detection
   - [x] 2a OPA policy engine + `POST /v1/guard/check` (scope `guard:check`, fail closed,
     decisions stored without content, `make policy`, guard checks in `make gate`)
-  - [ ] 2b detection rules
+  - [x] 2b detection rules for five attacks (prompt injection, tool misuse, access control,
+    leaked secrets, PII), tag registry, synthetic corpus, `make eval`, one more gate check
   - [ ] 2c per-tenant fail mode + latency measurement
 - [ ] 3 Incidents + alerts
 - [ ] 4 MCP gateway
@@ -54,3 +55,18 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - The SDK has no guard method; callers sign requests with `Signer`.
 - CI changes for 2a have not run on GitHub (not pushed).
 
+
+## Open after 2b
+- Brute force, ID enumeration and repeated denials need counting over time (3).
+- Resource ownership and tool allowlists are not checked (4).
+- The rules are English-only regexes: paraphrases, other languages, spelled-out data and
+  encoded payloads get through. Base64 and hex are flagged, never decoded.
+- Rules and corpus share an author; there is no external benchmark yet (5).
+- Latency (2c): single requests on one dev machine took about 2 ms for a short input, 12 ms
+  for 32 KB and 25 ms with 240 KB of tool arguments more. Text full of trigger words costs
+  more, about 50-70 ms. None of this is a p99 under load.
+- Tool arguments are scanned up to the request body limit; only `content` has a lower limit.
+- Card numbers are not Luhn-checked and Aadhaar digits not Verhoeff-checked, so long
+  numbers raise alerts.
+- OPA reads `policies/` at start: restart it (`docker compose restart opa`) before `make gate`.
+- CI changes for 2b have not run on GitHub (not pushed).
