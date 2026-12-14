@@ -1,10 +1,12 @@
 """API key issuing, verification, expiry, revocation and rotation."""
 
 from datetime import timedelta
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import ApiKey
@@ -129,3 +131,18 @@ async def test_refused_operations(factory: SessionFactory, tenant: Tenant) -> No
         await service.issue_api_key(
             factory, tenant.org_id, tenant.app_id, "x", lifetime=timedelta(0)
         )
+
+
+async def test_a_fresh_last_used_time_is_not_written_again(
+    engine: AsyncEngine, factory: SessionFactory, tenant: Tenant
+) -> None:
+    statements: list[str] = []
+
+    def note(connection: Any, cursor: Any, statement: str, *_: Any) -> None:
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", note)
+    for _ in range(3):
+        assert await service.verify_api_key(factory, tenant.key.raw) is not None
+
+    assert sum(statement.startswith("UPDATE api_keys") for statement in statements) == 1

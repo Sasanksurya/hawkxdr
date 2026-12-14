@@ -118,6 +118,8 @@ class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings, GuardSetti
 
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    # Server processes. One runs on one core; each has its own pools and caches.
+    api_workers: int = Field(default=1, ge=1, le=64)
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
     shutdown_timeout_seconds: int = Field(default=20, ge=1)
     intake_max_body_bytes: int = Field(default=1_048_576, ge=1)

@@ -144,6 +144,9 @@ services:
       GUARD_FAIL_MODE: ${GUARD_FAIL_MODE:-closed}
       GUARD_MAX_CONTENT_BYTES: ${GUARD_MAX_CONTENT_BYTES:-32768}
       GUARD_MAX_BODY_BYTES: ${GUARD_MAX_BODY_BYTES:-262144}
+      API_WORKERS: ${API_WORKERS:-4}
+      # Per worker process, kept low so all of them fit in Postgres's connection limit.
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "127.0.0.1:8000:8000"

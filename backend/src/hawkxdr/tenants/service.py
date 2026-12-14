@@ -167,24 +167,26 @@ async def verify_api_key(factory: SessionFactory, raw: str) -> VerifiedKey | Non
     if parsed is None:
         return None
     presented = hash_api_key(raw)
+    stale = or_(
+        ApiKey.last_used_at.is_(None),
+        ApiKey.last_used_at < func.now() - LAST_USED_RESOLUTION,
+    )
     async with tenant_session(factory, parsed.org_id) as session:
-        candidates = await session.scalars(
-            select(ApiKey).where(
+        candidates = await session.execute(
+            select(ApiKey, stale).where(
                 ApiKey.key_prefix == parsed.prefix,
                 ApiKey.revoked_at.is_(None),
                 or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
             )
         )
-        for key in candidates:
+        for key, is_stale in candidates:
             if not hmac.compare_digest(key.key_hash, presented):
                 continue
-            stale = or_(
-                ApiKey.last_used_at.is_(None),
-                ApiKey.last_used_at < func.now() - LAST_USED_RESOLUTION,
-            )
-            await session.execute(
-                update(ApiKey).where(ApiKey.id == key.id, stale).values(last_used_at=func.now())
-            )
+            # Not on every request: that costs a round trip to change nothing.
+            if is_stale:
+                await session.execute(
+                    update(ApiKey).where(ApiKey.id == key.id, stale).values(last_used_at=func.now())
+                )
             return VerifiedKey(
                 key_id=key.id, org_id=key.org_id, app_id=key.app_id, scopes=tuple(key.scopes)
             )
