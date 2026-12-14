@@ -1,0 +1,1 @@
+# HawkXDR — design decisions
