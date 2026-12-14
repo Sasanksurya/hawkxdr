@@ -25,7 +25,7 @@ async def _check(
     if isinstance(request, JSONResponse):
         return request
     tool = request.tool
-    decision_id, decision = await resources.guard.check(
+    decision_id, verdict = await resources.guard.check(
         identity.org_id,
         identity.app_id,
         CheckInput(
@@ -38,12 +38,14 @@ async def _check(
             metadata=request.metadata,
         ),
     )
-    trace.get_current_span().set_attribute("hawkxdr.outcome", decision.action)
+    trace.get_current_span().set_attribute("hawkxdr.outcome", verdict.action)
     return CheckResponse(
         decision_id=decision_id,
-        action=decision.action,
-        matches=decision.matches,
-        engine_error=decision.engine_error,
+        action=verdict.action,
+        matches=verdict.matches,
+        engine_error=verdict.engine_error,
+        bypassed=verdict.bypassed,
+        would_have_action=verdict.would_have_action,
     )
 
 

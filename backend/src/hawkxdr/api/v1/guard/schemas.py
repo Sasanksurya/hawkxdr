@@ -50,3 +50,7 @@ class CheckResponse(BaseModel):
     action: Action
     matches: list[Match]
     engine_error: bool
+    bypassed: bool
+    """The tenant's kill switch is on, and no rule ran."""
+    would_have_action: Action | None
+    """Set only in a dry run, where ``action`` is always ``allow``."""

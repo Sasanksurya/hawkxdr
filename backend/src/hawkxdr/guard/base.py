@@ -1,13 +1,12 @@
 """What the rest of the platform may know about the policy engine."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
-
-from hawkxdr.core.settings import FailMode
 
 
 class Action(StrEnum):
@@ -16,6 +15,30 @@ class Action(StrEnum):
     ALLOW = "allow"
     BLOCK = "block"
     ALERT = "alert"
+
+
+class Enforcement(StrEnum):
+    """What a tenant wants done with a block."""
+
+    BLOCK = "block"
+    ALERT_ONLY = "alert_only"
+
+
+class FailMode(StrEnum):
+    """What a check answers when the engine cannot."""
+
+    CLOSED = "closed"
+    OPEN = "open"
+
+
+@dataclass(frozen=True, slots=True)
+class TenantGuardSettings:
+    """One organization's guard modes. The defaults apply until they are changed."""
+
+    enforcement: Enforcement = Enforcement.BLOCK
+    fail_mode: FailMode = FailMode.CLOSED
+    dry_run: bool = False
+    kill_switch: bool = False
 
 
 class Severity(StrEnum):
@@ -73,13 +96,9 @@ class FailModeResolver(Protocol):
         ...
 
 
-class StaticFailMode:
-    """One fail mode for every application, from the environment."""
+class TenantSettingsResolver(FailModeResolver, Protocol):
+    """Also gives an organization's other guard modes."""
 
-    def __init__(self, mode: FailMode) -> None:
-        """Use ``mode`` for every answer."""
-        self._mode: FailMode = mode
-
-    async def fail_mode(self, org_id: UUID, app_id: UUID) -> FailMode:
-        """Return the configured mode."""
-        return self._mode
+    async def settings(self, org_id: UUID) -> TenantGuardSettings:
+        """Return the organization's settings, or raise if they cannot be read."""
+        ...

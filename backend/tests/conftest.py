@@ -31,7 +31,9 @@ from hawkxdr.core.db.models import (
     EventKey,
     EventProcessing,
     GuardDecisionRecord,
+    GuardSettingsChange,
     OutboxMessage,
+    TenantGuardSettingsRecord,
 )
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings, DatabaseSettings
@@ -269,12 +271,15 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 app_id=app_id,
                 stage="input",
                 action="allow",
+                decided_action="allow",
                 engine_error=False,
                 matches=[],
                 content_sha256="0" * 64,
                 content_length=0,
             )
         )
+        session.add(TenantGuardSettingsRecord(org_id=org_id))
+        session.add(GuardSettingsChange(org_id=org_id, actor="seed", changes={}))
     async with tenant_session(factory, org_id) as session:
         assert await session.get(ApiKey, key.key_id) is not None
     return Tenant(org_id=org_id, app_id=app_id, key=key, secret=secret)

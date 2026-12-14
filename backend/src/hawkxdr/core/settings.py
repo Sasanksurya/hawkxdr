@@ -12,7 +12,6 @@ from pydantic import AnyHttpUrl, Field, RedisDsn, SecretStr, field_validator, mo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
-FailMode = Literal["closed", "open"]
 
 
 class _EnvSettings(BaseSettings):
@@ -99,8 +98,8 @@ class GuardSettings(_EnvSettings):
     opa_url: AnyHttpUrl
     # One decision, including waiting for a pooled connection.
     opa_timeout_seconds: float = Field(default=0.1, gt=0, le=10)
-    # What a check answers when OPA cannot: "closed" blocks, "open" allows.
-    guard_fail_mode: FailMode = "closed"
+    # How long a tenant's guard settings are reused: the longest a change takes to apply.
+    guard_settings_cache_seconds: float = Field(default=5.0, gt=0, le=300)
     # Larger content is blocked by policy.
     guard_max_content_bytes: int = Field(default=32_768, ge=1)
     # Larger requests are refused with 413 before anything reads them.

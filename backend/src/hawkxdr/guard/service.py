@@ -18,9 +18,13 @@ from hawkxdr.event_bus.topics import GUARD_DECISION_TYPE, GUARD_TOPIC
 from hawkxdr.guard.base import (
     Action,
     Decision,
-    FailModeResolver,
+    Enforcement,
+    FailMode,
+    Match,
     PolicyEngine,
     PolicyEngineError,
+    TenantGuardSettings,
+    TenantSettingsResolver,
 )
 
 log = structlog.get_logger(__name__)
@@ -39,39 +43,93 @@ class CheckInput:
     metadata: Mapping[str, JsonValue] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    """What the caller is told, and how that was reached."""
+
+    action: Action
+    decided_action: Action
+    """What the policy or the fail mode decided."""
+    matches: list[Match]
+    engine_error: bool
+    bypassed: bool
+    enforcement: Enforcement
+    dry_run: bool
+    would_have_action: Action | None
+    """In a dry run, what ``action`` would have been."""
+
+
+def apply_modes(decision: Decision, modes: TenantGuardSettings) -> Verdict:
+    """Turn the engine's or fail mode's ``decision`` into the tenant's answer."""
+    enforced = decision.action
+    # A block from a check that could not run is the fail mode's to decide, not this one's.
+    if (
+        modes.enforcement is Enforcement.ALERT_ONLY
+        and enforced is Action.BLOCK
+        and not decision.engine_error
+    ):
+        enforced = Action.ALERT
+    return Verdict(
+        action=Action.ALLOW if modes.dry_run else enforced,
+        decided_action=decision.action,
+        matches=decision.matches,
+        engine_error=decision.engine_error,
+        bypassed=False,
+        enforcement=modes.enforcement,
+        dry_run=modes.dry_run,
+        would_have_action=enforced if modes.dry_run else None,
+    )
+
+
+def bypass(modes: TenantGuardSettings) -> Verdict:
+    """Allow without running a rule: the answer under the kill switch."""
+    return Verdict(
+        action=Action.ALLOW,
+        decided_action=Action.ALLOW,
+        matches=[],
+        engine_error=False,
+        bypassed=True,
+        enforcement=modes.enforcement,
+        dry_run=modes.dry_run,
+        would_have_action=None,
+    )
+
+
 class Guard:
     """Decides and records checks for every tenant. Holds no state between them."""
 
     def __init__(
         self,
         engine: PolicyEngine,
-        fail_modes: FailModeResolver,
+        tenant_settings: TenantSettingsResolver,
         sessions: SessionFactory,
         max_content_bytes: int,
     ) -> None:
         """Check with ``engine`` and record through ``sessions``."""
         self._engine = engine
-        self._fail_modes = fail_modes
+        self._tenant_settings = tenant_settings
         self._sessions = sessions
         self._max_content_bytes = max_content_bytes
 
-    async def check(self, org_id: UUID, app_id: UUID, check: CheckInput) -> tuple[UUID, Decision]:
-        """Return the recorded decision and its ID.
+    async def check(self, org_id: UUID, app_id: UUID, check: CheckInput) -> tuple[UUID, Verdict]:
+        """Return the recorded verdict and its ID.
 
         Raises if it cannot be recorded, so no decision takes effect unaudited.
         """
         identifiers = {"hawkxdr.org_id": str(org_id), "hawkxdr.app_id": str(app_id)}
         with tracing.tracer().start_as_current_span("guard.check", attributes=identifiers) as span:
             content = check.content.encode()
-            decision = await self._decide(org_id, app_id, check, len(content))
-            decision_id = await self._record(org_id, app_id, check, content, decision)
-            span.set_attributes(
-                {
-                    "hawkxdr.outcome": "engine_error" if decision.engine_error else decision.action,
-                    "hawkxdr.count": len(decision.matches),
-                }
-            )
-        return decision_id, decision
+            modes = await self._tenant_settings.settings(org_id)
+            if modes.kill_switch:
+                verdict = bypass(modes)
+                outcome = "bypassed"
+            else:
+                decision = await self._decide(org_id, app_id, check, len(content))
+                verdict = apply_modes(decision, modes)
+                outcome = "engine_error" if verdict.engine_error else verdict.action.value
+            decision_id = await self._record(org_id, app_id, check, content, verdict)
+            span.set_attributes({"hawkxdr.outcome": outcome, "hawkxdr.count": len(verdict.matches)})
+        return decision_id, verdict
 
     async def close(self) -> None:
         """Release the engine's connections."""
@@ -99,10 +157,10 @@ class Guard:
             try:
                 decision = await self._engine.evaluate(document)
             except PolicyEngineError as error:
-                mode = await self._fail_modes.fail_mode(org_id, app_id)
+                mode = await self._tenant_settings.fail_mode(org_id, app_id)
                 log.error("guard_engine_error", error=str(error), fail_mode=mode)
                 span.set_attribute("hawkxdr.outcome", "engine_error")
-                action = Action.ALLOW if mode == "open" else Action.BLOCK
+                action = Action.ALLOW if mode is FailMode.OPEN else Action.BLOCK
                 return Decision(action=action, matches=[], engine_error=True)
             span.set_attribute("hawkxdr.outcome", decision.action)
         return decision
@@ -113,7 +171,7 @@ class Guard:
         app_id: UUID,
         check: CheckInput,
         content: bytes,
-        decision: Decision,
+        verdict: Verdict,
     ) -> UUID:
         """Write the decision and its outbox message in one transaction."""
         decision_id = uuid4()
@@ -128,9 +186,13 @@ class Guard:
                     org_id=org_id,
                     app_id=app_id,
                     stage=check.stage,
-                    action=decision.action.value,
-                    engine_error=decision.engine_error,
-                    matches=[match.model_dump(mode="json") for match in decision.matches],
+                    action=verdict.action.value,
+                    decided_action=verdict.decided_action.value,
+                    enforcement=verdict.enforcement.value,
+                    dry_run=verdict.dry_run,
+                    bypassed=verdict.bypassed,
+                    engine_error=verdict.engine_error,
+                    matches=[match.model_dump(mode="json") for match in verdict.matches],
                     content_sha256=hashlib.sha256(content).hexdigest(),
                     content_length=len(content),
                     tool_name=check.tool_name,
