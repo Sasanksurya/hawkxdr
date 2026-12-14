@@ -94,3 +94,21 @@
 | Outbox depth from a `SECURITY DEFINER` function, owned by `hawkxdr_owner` with a read policy on unpublished rows | Let the app role read all rows; relay publishes the depth to Redis | The API learns one capped number. A stopped relay could not publish it. |
 | Outbox limit 50,000, cached like the backlog | One combined limit | The two queues fail for different reasons. |
 | The gate is a host script using the SDK, `docker compose exec` and Jaeger | A test with its own containers; a service in the stack | It checks the stack as deployed, and needs no published database port or copied credential. |
+
+## Stage 2a
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| OPA as a sidecar asked over HTTP, behind a `PolicyEngine` interface | Embed it as Wasm; rules in Python | Policies are data that change and are tested without rebuilding the API. Wasm needs a runtime and lacks some builtins. One local hop, over pooled connections. |
+| Fail closed by default: timeout, error or unusable answer blocks, marked `engine_error` | Fail open; return 503 | A check that did not run must not pass. `GUARD_FAIL_MODE=open` is an explicit choice, and `FailModeResolver` is where per-tenant modes go. |
+| Store the content's SHA-256 and byte length, never the content, tool arguments or metadata | Store it, plain or encrypted | The platform must not become a second copy of customers' prompts. The hash still matches repeats. A short, guessable text can be recovered from its hash. |
+| Decision and outbox row in one transaction; if it fails, answer 503 | Return the decision and record later | No decision takes effect unaudited, and detection sees every one. A database outage blocks callers. |
+| `guard_decisions` partitioned monthly, like `events` | One table | It grows with traffic, and old months can be dropped. |
+| New topic `guard.decisions`, same envelope, type `guard.decision`; event handlers are not run for it | A second bus or envelope version | No bus or schema change. An older relay or worker would dead-letter these, so upgrade them first. |
+| New API key scope `guard:check` | Reuse `events:write` | Least privilege. Existing keys must be reissued to call the guard. |
+| The guard ignores bus and outbox backpressure | Refuse checks when workers lag | Slow detection should not stop every protected app. |
+| Rules are packages under `hawkxdr.guard.rules`; the entry point collects them; any effect but `alert` blocks | One file; priorities | Rules are added without editing the entry point, and a mistyped effect fails closed. |
+| `strict-builtin-errors` on every query | OPA's default | Otherwise a failing builtin silently switches its rule off. |
+| `system.authz` serves only the guard decision and health; port not published | Open API | Anything on the network could otherwise replace the policy. |
+| Stage check and content size are policy rules; the API also validates the schema | API only | The size limit is policy (`block`, with a rule ID). A separate, larger body limit answers 413. |
+| Signed-request frame shared by both endpoints (`api/signed.py`) | Copy it | One set of refusals. Log events are now `request_unavailable` and `partition_missing`. |

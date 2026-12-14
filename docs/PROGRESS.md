@@ -8,6 +8,10 @@
 
 ## Stages 2–10
 - [ ] 2 Inline guard + detection
+  - [x] 2a OPA policy engine + `POST /v1/guard/check` (scope `guard:check`, fail closed,
+    decisions stored without content, `make policy`, guard checks in `make gate`)
+  - [ ] 2b detection rules
+  - [ ] 2c per-tenant fail mode + latency measurement
 - [ ] 3 Incidents + alerts
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
@@ -39,3 +43,14 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - Traces are kept in memory by Jaeger and lost on restart; production needs a collector and
   storage (9/10). Error text is not in spans, only in logs.
 - `make gate` leaves its two tenants behind; there is no command to delete a tenant.
+
+## Open after 2a
+- Guard latency is not measured; the p99 target of 50 ms is checked in 2c.
+- Guard rows count toward `OUTBOX_INTAKE_LIMIT`: with the relay stopped, guard traffic alone
+  can make `/v1/events` answer 503, while checks keep being accepted.
+- `guard_decisions` is never pruned (9). `hawkxdr_app` can update and delete it (6).
+- A rule's `reason` must not quote input; only review enforces that.
+- OPA reads `policies/` at start; restart it to apply a change.
+- The SDK has no guard method; callers sign requests with `Signer`.
+- CI changes for 2a have not run on GitHub (not pushed).
+
