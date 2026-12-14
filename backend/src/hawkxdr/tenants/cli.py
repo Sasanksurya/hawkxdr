@@ -228,7 +228,7 @@ def incidents_list(
 
 @app.command()
 def incidents_show(org_id: OrgId, incident_id: IncidentId) -> None:
-    """Show one incident with the references of its items, as JSON."""
+    """Show one incident with its items and masked evidence, as JSON."""
     typer.echo(json.dumps(_run(lambda f: incidents.show(f, org_id, incident_id)), indent=2))
 
 

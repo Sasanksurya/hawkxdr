@@ -20,7 +20,7 @@
 - [ ] 3 Incidents + alerts — gate: 5 failed logins = 1 incident and 1 alert
   - [x] 3a incidents and correlation (three rules, `incidents.events` topic, admin CLI, one
     more gate check)
-  - [ ] 3b PII-masked evidence
+  - [x] 3b PII-masked evidence (Presidio in the workers, `incidents-show`, one more gate check)
   - [ ] 3c Slack and webhook alerts
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
@@ -96,7 +96,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - `correlation_signals` rows of a key that never recurs are not pruned, and incidents are
   never pruned (9).
 - Failed authentication against the platform's own API keys is not counted.
-- Nothing consumes `incidents.events` yet; workers acknowledge it (3c).
+- Nothing sends alerts from `incidents.events` yet; workers only build evidence (3c).
 - Upgrade workers before the relay: an older worker dead-letters incident messages, and an
   older relay dead-letters their outbox rows.
 - Incident outbox rows count toward `OUTBOX_INTAKE_LIMIT`.
@@ -114,3 +114,21 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
     `repeated_guard_blocks` (actor, then session; opens at the 5th): 5 by one actor give two.
   - Different actors, sessions or applications get their own incidents, and resolving one
     mid-burst lets later items open another.
+
+## Open after 3b
+- Masking misses things. Names are found by a small English model: other languages, unusual
+  names and names in code get through, and product names (Redis, Jenkins) are masked as
+  people. The corpus and the patterns share an author.
+- A free-form password in a sentence, spelled-out or encoded data, and postal addresses,
+  dates of birth and bank account numbers are not masked.
+- Items that join an incident without raising its severity get no evidence.
+- `correlation_key`, `correlation_signals` and stored events keep identifiers as received.
+- Failed evidence is never retried. An incident message that is dead-lettered leaves its
+  incident `pending`: 3c must not wait for ever.
+- A masking run that times out cannot be stopped; later items wait behind it.
+- The image grew from 385 MB to 724 MB, and every service carries it though only workers
+  mask (10). A worker uses about 250 MB.
+- Evidence is never pruned (9). Nothing outside the database role keeps it append-only (6).
+- Upgrade the database before the workers: an older schema fails evidence writes.
+- CI changes for 3b have not run on GitHub (not pushed). The build downloads the spaCy
+  model from GitHub.

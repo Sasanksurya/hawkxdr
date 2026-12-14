@@ -169,3 +169,34 @@ async def test_upgrade_backfills_existing_decisions(postgres: Postgres) -> None:
             await superuser.dispose()
     assert tuple(row) == ("block", "block", "block", False, False)
     assert forced
+
+
+async def test_incidents_from_before_evidence_are_unavailable(postgres: Postgres) -> None:
+    async with scratch_database(postgres) as database:
+        url = postgres.url("hawkxdr_owner", postgres.owner_password, database)
+        alembic(url, "upgrade", "0007")
+        superuser = create_async_engine(
+            postgres.url("postgres", postgres.superuser_password, database)
+        )
+        try:
+            org_id = uuid4()
+            insert = (
+                "INSERT INTO incidents (org_id, rule_id, correlation_key, title, severity, "
+                "first_seen, last_seen, item_count, active) "
+                "VALUES (:org, 'r', :key, 't', 'low', now(), now(), 1, false)"
+            )
+            async with superuser.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO organizations (id, name) VALUES (:org, 'o')"), {"org": org_id}
+                )
+                await connection.execute(text(insert), {"org": org_id, "key": "old"})
+            alembic(url, "upgrade", "head")
+            async with superuser.begin() as connection:
+                await connection.execute(text(insert), {"org": org_id, "key": "new"})
+                rows = await connection.execute(
+                    text("SELECT correlation_key, evidence_status FROM incidents ORDER BY 1")
+                )
+                statuses = [tuple(row) for row in rows]
+        finally:
+            await superuser.dispose()
+    assert statuses == [("new", "pending"), ("old", "unavailable")]

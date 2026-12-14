@@ -178,3 +178,18 @@
 | `brute_force_login` has no tags; other incidents take their matches' tags | Force an ATLAS or OWASP entry | The registry has nothing that honestly describes password guessing. |
 | Escalation means the severity rose, and writes `incident.escalated`; workers deduplicate incident messages by message ID | By incident ID | An incident is announced more than once. |
 | CLI only; no read endpoint | `GET /v1/incidents` | Reading needs its own authentication: API keys are for sending. |
+
+## Stage 3b
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| Masking runs in the workers, on the incident messages | On the guard or intake path; inside the correlation transaction | Loading and running a language model is too slow for a blocking path, and correlation holds locks. |
+| Presidio with our own pattern recognizers and `en_core_web_sm` for names, pinned in `uv.lock` | Patterns only; `en_core_web_md` or `lg`; a hosted service | Patterns alone find no names. In a small spike `md` found no more names than `sm` and used over twice the memory. No paid service and no runtime network. |
+| Own email, phone, card and ID patterns; Presidio's only for IP and as a second phone check | Presidio's recognizers as shipped | Its email check can fetch a domain list, and its Aadhaar check needs a valid checksum. A mistyped number is still somebody's, so shapes are enough. |
+| The guard's secret patterns are copied into Python; a test compares them with the Rego file | Move them to a data file both read | The guard policy stays unchanged, and drift fails the build. |
+| Fail safe: an item that cannot be masked, or takes over 2 s, is stored as `unavailable` with no content; errors are logged by class name | Retry the message; store it partly masked | No evidence is better than unmasked evidence. A database check refuses content on such a row. |
+| Only listed attributes are read | Read all attributes | They are free-form. What is not read cannot leak. |
+| Evidence is plain fields in a column named `untrusted_fields`, never interpreted | Prose summaries | It is data, not instructions, and Stage 5 must be able to tell. |
+| 20 rows per incident, the first built; 500 characters per field; 2 KB per row; 4 KB of input per field | No caps | Bounds storage, masking time and what an alert can carry. A cut input loses its last word and 64 more characters, so half a secret cannot remain. |
+| `correlation_key` keeps the identifier as received, and is masked on output | Store a masked or keyed hash | It is what groups incidents, is under RLS, and the same value is in the stored event. |
+| `evidence_status` on the incident; incidents from before 3b are `unavailable` | Infer it from rows; backfill | 3c needs one field to wait on. The waiting time is configured there. |

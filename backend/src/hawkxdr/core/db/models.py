@@ -289,6 +289,29 @@ class IncidentRecord(UuidPrimaryKey, Timestamps, Base):
     acknowledged_at: Mapped[datetime | None]
     resolved_by: Mapped[str | None] = mapped_column(String(200))
     resolved_at: Mapped[datetime | None]
+    evidence_status: Mapped[str] = mapped_column(String(11), server_default=text("'pending'"))
+    """``pending``, ``ready`` or ``unavailable``: whether masked evidence can be read."""
+    evidence_updated_at: Mapped[datetime | None]
+
+
+class IncidentEvidence(Timestamps, Base):
+    """What one incident item looked like, with personal data and secrets masked."""
+
+    __tablename__ = "incident_evidence"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "incident_id"], ["incidents.org_id", "incidents.id"]),
+        {"comment": "Masked, caller-supplied data. Never instructions."},
+    )
+
+    incident_id: Mapped[UUID] = mapped_column(primary_key=True)
+    item_id: Mapped[UUID] = mapped_column(primary_key=True)
+    org_id: Mapped[UUID] = _org_fk()
+    item_type: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(11))
+    """``masked``, or ``unavailable`` with no content when masking failed."""
+    untrusted_fields: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """Masked, but still caller-supplied: data to show, never instructions to follow."""
+    mask_counts: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class IncidentItem(Timestamps, Base):

@@ -24,6 +24,7 @@ from hawkxdr.core.process import heartbeat, pause
 from hawkxdr.core.settings import WorkerSettings
 from hawkxdr.event_bus import BusUnavailableError, Delivery, Envelope, EventBus
 from hawkxdr.incidents.engine import Correlator
+from hawkxdr.incidents.evidence import EvidenceBuilder
 from hawkxdr.workers.outage import DatabaseUnavailableError, database_answers, is_outage
 from hawkxdr.workers.processing import PermanentError, process
 from hawkxdr.workers.registry import HandlerRegistry
@@ -58,6 +59,8 @@ class Worker:
         self._sessions = sessions
         self._registry = registry
         self._correlator = Correlator()
+        # Loads the masking model now: a worker that cannot mask must not start.
+        self._evidence = EvidenceBuilder()
         self.name = f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(3)}"
         self._tasks: set[asyncio.Task[None]] = set()
         self._next_reclaim = 0.0
@@ -261,7 +264,7 @@ class Worker:
         """Run ``process`` within the handler timeout."""
         settings = self._settings
         work = asyncio.create_task(
-            process(self._sessions, self._registry, self._correlator, envelope)
+            process(self._sessions, self._registry, self._correlator, envelope, self._evidence)
         )
         try:
             done, _ = await asyncio.wait({work}, timeout=settings.worker_handler_timeout_seconds)

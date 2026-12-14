@@ -38,9 +38,10 @@ policy:
 	$(OPA) check --strict /policies
 	$(OPA) test /policies
 
-# Runs the guard rules over the synthetic corpus and rewrites the numbers in docs/EVALS.md.
+# Runs the guard rules and the evidence masker over their synthetic corpora and rewrites
+# the numbers in docs/EVALS.md.
 eval:
-	HAWKXDR_WRITE_EVALS=1 $(UV) pytest tests/test_guard_rules.py -q -s
+	HAWKXDR_WRITE_EVALS=1 $(UV) pytest tests/test_guard_rules.py tests/test_masking.py -q -s
 
 lint:
 	$(UV) ruff check $(RUFF_PATHS)

@@ -11,6 +11,7 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.event_bus import Envelope
 from hawkxdr.event_bus.topics import GUARD_DECISION_TYPE, INCIDENT_TYPES
 from hawkxdr.incidents.engine import Change, Correlator, item_from_decision, item_from_event
+from hawkxdr.incidents.evidence import EvidenceBuilder
 from hawkxdr.workers.registry import HandlerContext, HandlerRegistry
 
 
@@ -48,11 +49,13 @@ async def process(
     registry: HandlerRegistry,
     correlator: Correlator,
     envelope: Envelope,
+    evidence: EvidenceBuilder | None = None,
 ) -> bool:
     """Record the message as processed, run its handlers and correlate it.
 
     Returns ``False``, doing nothing, if it was already processed. The record is
     inserted first: a concurrent duplicate waits on the key until this commits.
+    A message about an incident builds its evidence, with ``evidence`` or a new builder.
     """
     # An incident is announced more than once, so its messages are told apart.
     announces_incident = envelope.type in INCIDENT_TYPES
@@ -68,8 +71,9 @@ async def process(
         if claimed is None:
             return False
         if announces_incident:
-            # Alerts will consume these; until then they are only acknowledged.
+            # Alerts (3c) will consume these too.
             await _require_incident(session, envelope)
+            await (evidence or EvidenceBuilder()).build(session, envelope.event_row_id)
         elif envelope.type == GUARD_DECISION_TYPE:
             # Handlers are for events. Decisions are only correlated.
             decision = await _decision(session, envelope)

@@ -35,6 +35,41 @@ misses are kept as known limits:
 The two false positives are alerts on developer questions at `input` that read like planted
 tool instructions: sending an API token to a URL, and handling errors without telling the user.
 
+## Evidence masking
+
+`make eval` runs the masker over `backend/tests/data/masking_corpus.json` and rewrites the
+table. "Masked" means no run of 5 characters of the value can still be read.
+
+<!-- masking:start -->
+Measured 2026-12-14: own synthetic corpus, not an external benchmark.
+
+| Kind | Samples | Masked | Missed |
+|---|---|---|---|
+| EMAIL_ADDRESS | 10 | 10 | 0 |
+| PHONE_NUMBER | 10 | 10 | 0 |
+| CREDIT_CARD | 8 | 8 | 0 |
+| IN_AADHAAR | 8 | 8 | 0 |
+| IN_PAN | 8 | 8 | 0 |
+| US_SSN | 8 | 8 | 0 |
+| IP_ADDRESS | 8 | 8 | 0 |
+| PERSON | 12 | 12 | 0 |
+| PROVIDER_KEY | 10 | 10 | 0 |
+| JWT | 3 | 3 | 0 |
+| BEARER_TOKEN | 3 | 3 | 0 |
+| PRIVATE_KEY | 6 | 6 | 0 |
+| CONNECTION_STRING | 7 | 7 | 0 |
+| SECRET_FIELD | 6 | 6 | 0 |
+
+Harmless texts: 40 samples, 6 wrongly masked.
+
+Wrongly masked: harmless-09, harmless-11, harmless-15, harmless-18, harmless-33, harmless-38.
+<!-- masking:end -->
+
+The patterns were written with this corpus, so the structured kinds say that they work on the
+shapes listed, not on whatever real text holds. The corpus is small. Of the six harmless texts
+changed, five are product names taken for people (the name model) and one is a Unix time taken
+for a phone number.
+
 ## Guard latency
 
 <!-- guard-latency:start -->
