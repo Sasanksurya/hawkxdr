@@ -15,6 +15,8 @@
     leaked secrets, PII), tag registry, synthetic corpus, `make eval`, one more gate check
   - [x] 2c per-organization guard modes (block/alert_only, fail mode, dry run, kill switch),
     SDK `client.guard.check`, `make bench-guard`, one more gate check
+  - [x] 2d test Postgres fixture waits for a real login before migrating; Alembic errors
+    are shown
 - [ ] 3 Incidents + alerts
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
@@ -81,3 +83,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - No command shows the change history.
 - No per-application overrides.
 - CI changes for 2c have not run on GitHub (not pushed).
+
+## Open after 2d
+- The fix has not run on GitHub CI (not pushed). The race was reproduced locally, with the
+  Postgres container limited to 0.1 CPU (`tests/stress_postgres_start.py`).

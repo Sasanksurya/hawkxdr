@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 import pytest
 from redis.asyncio import Redis
 from testcontainers.core.container import DockerContainer
-from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import OutboxMessage
@@ -23,7 +22,7 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.event_bus import BusUnavailableError, Envelope
 from hawkxdr.event_bus.relay import Relay
 from hawkxdr.workers import HandlerContext
-from tests.conftest import BACKEND, Postgres, Tenant
+from tests.conftest import BACKEND, Postgres, Tenant, redis_server
 from tests.pipeline import (
     Pipeline,
     counting_registry,
@@ -211,28 +210,23 @@ async def test_relay_crash_before_marking_duplicates_the_message_not_the_work(
 
 
 @pytest.fixture
-def stoppable_redis() -> Any:
+def stoppable_redis() -> Iterator[tuple[str, DockerContainer]]:
     """Yield a Redis of its own, which the test can freeze."""
-    container = (
-        DockerContainer("redis:7")
-        .with_exposed_ports(6379)
-        .waiting_for(LogMessageWaitStrategy("Ready to accept connections"))
-    )
-    with container:
-        yield container
+    with redis_server() as server:
+        yield server
 
 
 async def test_nothing_is_lost_while_redis_is_down(
-    pipeline: Pipeline, factory: SessionFactory, tenant: Tenant, stoppable_redis: DockerContainer
+    pipeline: Pipeline,
+    factory: SessionFactory,
+    tenant: Tenant,
+    stoppable_redis: tuple[str, DockerContainer],
 ) -> None:
-    url = (
-        f"redis://{stoppable_redis.get_container_host_ip()}:"
-        f"{stoppable_redis.get_exposed_port(6379)}/0"
-    )
+    url, container = stoppable_redis
     broken = Pipeline(pipeline.postgres, url, pipeline.stream, pipeline.heartbeat)
     # Intake needs Redis for nonces, so it keeps using the healthy one.
     ids = await send_events(pipeline.api(), tenant, 5)
-    server = stoppable_redis.get_wrapped_container()
+    server = container.get_wrapped_container()
     server.pause()
     try:
         async with broken.running_relay():
