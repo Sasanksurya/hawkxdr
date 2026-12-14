@@ -33,10 +33,12 @@ Status: ✅ exists after stage 1d · ⬜ planned (stage in brackets).
 | Compose, CI | ✅ | Postgres 16, Redis 7, Jaeger, migrate job, partition maintenance, API, relay, 2 workers |
 | Signed intake, minimal SDK | ✅ | SDK in `sdk/`: signer and `send_events()` |
 | `event_bus` | ✅ | `EventBus` interface, Redis Streams, outbox relay (`hawkxdr-relay`), backpressure |
-| `workers` | ✅ | `hawkxdr-worker`: handler registry, retries, dead letters, pause during outages; no detection handlers yet |
+| `workers` | ✅ | `hawkxdr-worker`: handler registry, retries, dead letters, pause during outages, correlation |
 | OpenTelemetry | ✅ | `core/tracing.py`: OTLP export, redaction, trace context through outbox and bus |
 | Gate check | ✅ | `make gate` (`deploy/gate.py`) against the running stack |
-| guard, detection, incidents, alerts | ⬜ 2–3 | policies live in `policies/` |
+| `guard`, detection rules | ✅ | inline check, policies in `policies/` |
+| `incidents` | ✅ | correlation rule plugins, statuses, `hawkxdr-admin incidents-*` |
+| alerts, evidence | ⬜ 3 | masked evidence (3b), Slack and webhook (3c) |
 | MCP gateway, investigator, approvals, executor, audit | ⬜ 4–6 | |
 | Console, simulator, red team, scale, packaging | ⬜ 7–10 | |
 
@@ -61,6 +63,13 @@ deletes published ones, and has no access to any other table.
 
 The one other exception to isolation is a number: `unpublished_outbox_count()` runs as
 `hawkxdr_owner`, which may read unpublished outbox rows, and tells the API how many there are.
+
+## Incidents
+
+The worker correlates each event and guard decision in the transaction that records it as
+processed. Rules are modules in `hawkxdr.incidents.rules`. An incident holds references to its
+items, never their content. Opening or escalating one writes an `incidents.events` message to
+the outbox in the same transaction.
 
 ## Failures
 

@@ -23,13 +23,26 @@ class Actor(TypedDict):
 
 
 class Event(TypedDict):
-    """One event. ``occurred_at`` is ISO 8601 with a time zone."""
+    """One event. ``occurred_at`` is ISO 8601 with a time zone.
+
+    Send ``auth.login_failed`` for every failed sign-in: ``actor.id`` is the account that
+    was tried and ``source`` where the attempt came from, such as its IP address. Never put
+    the password or token that was tried anywhere in the event.
+    """
 
     event_id: str
-    type: Literal["auth.login", "data.record_access", "ai.input", "ai.output", "ai.tool_call"]
+    type: Literal[
+        "auth.login",
+        "auth.login_failed",
+        "data.record_access",
+        "ai.input",
+        "ai.output",
+        "ai.tool_call",
+    ]
     occurred_at: str
     actor: Actor
     session_id: NotRequired[str]
+    source: NotRequired[str]
     attributes: NotRequired[dict[str, Any]]
 
 

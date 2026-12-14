@@ -17,7 +17,11 @@
     SDK `client.guard.check`, `make bench-guard`, one more gate check
   - [x] 2d test Postgres fixture waits for a real login before migrating; Alembic errors
     are shown
-- [ ] 3 Incidents + alerts
+- [ ] 3 Incidents + alerts — gate: 5 failed logins = 1 incident and 1 alert
+  - [x] 3a incidents and correlation (three rules, `incidents.events` topic, admin CLI, one
+    more gate check)
+  - [ ] 3b PII-masked evidence
+  - [ ] 3c Slack and webhook alerts
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
 - [ ] 6 Approve/execute/verify/audit
@@ -87,3 +91,26 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 ## Open after 2d
 - The fix has not run on GitHub CI (not pushed). The race was reproduced locally, with the
   Postgres container limited to 0.1 CPU (`tests/stress_postgres_start.py`).
+
+## Open after 3a
+- `correlation_signals` rows of a key that never recurs are not pruned, and incidents are
+  never pruned (9).
+- Failed authentication against the platform's own API keys is not counted.
+- Nothing consumes `incidents.events` yet; workers acknowledge it (3c).
+- Upgrade workers before the relay: an older worker dead-letters incident messages, and an
+  older relay dead-letters their outbox rows.
+- Incident outbox rows count toward `OUTBOX_INTAKE_LIMIT`.
+- Rule thresholds and windows are constants, the same for every organization.
+- The API's database role can change incidents, as the CLI shares it; transitions are
+  enforced by the code and are not hash chained (6).
+- CI changes for 3a have not run on GitHub (not pushed).
+- One burst can open more than one incident (and, with 3c, more than one alert):
+  - `brute_force_login`: a failure joins its actor's active incident, then its source's, else
+    counts under both; the actor key opens first. Two incidents need two separate sets of 5 or
+    more failures: `alice` 5 times then `bob` 5 times from one address gives two, the same ten
+    interleaved give one for the address. 5 failures by one actor from one source give one.
+  - A blocked check holding a provider key, private key or connection string counts for
+    `critical_single_match` (actor, else session, else application; opens at the 1st) and
+    `repeated_guard_blocks` (actor, then session; opens at the 5th): 5 by one actor give two.
+  - Different actors, sessions or applications get their own incidents, and resolving one
+    mid-burst lets later items open another.

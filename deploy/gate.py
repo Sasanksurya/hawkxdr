@@ -270,6 +270,39 @@ class Gate:
         answer: dict[str, Any] = response.json()
         return answer
 
+    async def brute_force(self) -> None:
+        """Five failed logins sent with the SDK make exactly one incident."""
+        a = self.tenant("A")
+        account = f"gate-victim-{uuid4().hex[:12]}"
+        events: list[Event] = [
+            {
+                "event_id": uuid4().hex,
+                "type": "auth.login_failed",
+                "occurred_at": datetime.now(UTC).isoformat(),
+                "actor": {"type": "user", "id": account},
+                "source": "203.0.113.7",
+            }
+            for _ in range(5)
+        ]
+        async with HawkXDRClient(API_URL, a.signer) as client:
+            for event in events:
+                [result] = await client.send_events([event])
+                require(result.status == "accepted", f"reported {result.status}")
+
+        async def all_processed() -> bool:
+            return sum([await self.processing_rows(a, event) for event in events]) == len(events)
+
+        await eventually(all_processed, "the failed logins to be processed")
+        query = "SELECT count(*) FROM incidents WHERE rule_id = 'brute_force_login'"
+        require(await count(a.org_id, query) == 1, "not exactly one incident")
+        items = (
+            "SELECT count(*) FROM incident_items i JOIN incidents n ON n.id = i.incident_id "
+            "WHERE n.rule_id = 'brute_force_login'"
+        )
+        require(await count(a.org_id, items) == 5, "the incident does not hold the 5 logins")
+        other = await count(self.tenant("B").org_id, query)
+        require(other == 0, "tenant B has an incident from A's logins")
+
     async def guard_allows(self) -> None:
         """Allow a normal input, by policy."""
         answer = await self.guard(self.tenant("A"), "What is the weather?")
@@ -400,6 +433,7 @@ async def main() -> int:
         ("expired timestamp: 401", gate.expired),
         ("tenant A cannot read tenant B", gate.isolated),
         ("duplicate event_id: stored once", gate.duplicate),
+        ("5 failed logins: exactly one incident", gate.brute_force),
         ("guard: normal input allowed", gate.guard_allows),
         ("guard: oversized content blocked by rule", gate.guard_blocks),
         ("guard: prompt injection blocked by rule", gate.guard_blocks_injection),

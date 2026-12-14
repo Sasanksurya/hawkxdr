@@ -247,3 +247,85 @@ class GuardSettingsChange(UuidPrimaryKey, Timestamps, Base):
     """Who made the change, as they named themselves."""
     changes: Mapped[dict[str, Any]] = mapped_column(JSONB)
     """``{field: {"from": old, "to": new}}``."""
+
+
+class IncidentRecord(UuidPrimaryKey, Timestamps, Base):
+    """Related items of one tenant, found by one correlation rule."""
+
+    __tablename__ = "incidents"
+    __table_args__ = (
+        _app_fk(),
+        UniqueConstraint("org_id", "id"),
+        # The guarantee behind "one incident": only one may take new items for a key.
+        Index(
+            "uq_incidents_active_key",
+            "org_id",
+            "app_id",
+            "rule_id",
+            "correlation_key",
+            unique=True,
+            postgresql_where=text("active"),
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index("ix_incidents_key", "org_id", "rule_id", "correlation_key"),
+        Index(None, "org_id", "last_seen"),
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID | None]
+    rule_id: Mapped[str] = mapped_column(String(100))
+    correlation_key: Mapped[str] = mapped_column(String(250))
+    """Such as ``actor:<id>``. Holds caller-supplied identifiers: untrusted data."""
+    title: Mapped[str] = mapped_column(String(200))
+    severity: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(16), server_default=text("'open'"))
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+    """Whether new items may still join. Off once resolved or the window has passed."""
+    first_seen: Mapped[datetime]
+    last_seen: Mapped[datetime]
+    item_count: Mapped[int] = mapped_column(Integer)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    acknowledged_by: Mapped[str | None] = mapped_column(String(200))
+    acknowledged_at: Mapped[datetime | None]
+    resolved_by: Mapped[str | None] = mapped_column(String(200))
+    resolved_at: Mapped[datetime | None]
+
+
+class IncidentItem(Timestamps, Base):
+    """One event or guard decision in an incident: a reference, never its content."""
+
+    __tablename__ = "incident_items"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "incident_id"], ["incidents.org_id", "incidents.id"]),
+        UniqueConstraint("org_id", "rule_id", "item_id", name="uq_incident_items_org_id_rule_item"),
+    )
+
+    incident_id: Mapped[UUID] = mapped_column(primary_key=True)
+    item_id: Mapped[UUID] = mapped_column(primary_key=True)
+    org_id: Mapped[UUID] = _org_fk()
+    rule_id: Mapped[str] = mapped_column(String(100))
+    item_type: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(200))
+    """The event type, or ``guard.decision``."""
+    seen_at: Mapped[datetime]
+
+
+class CorrelationSignal(Timestamps, Base):
+    """An item counted toward a rule's threshold that is not yet in an incident."""
+
+    __tablename__ = "correlation_signals"
+    __table_args__ = (
+        _app_fk(),
+        Index("ix_correlation_signals_item", "org_id", "rule_id", "item_id"),
+    )
+
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    app_id: Mapped[UUID] = mapped_column(primary_key=True)
+    rule_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    correlation_key: Mapped[str] = mapped_column(String(250), primary_key=True)
+    item_id: Mapped[UUID] = mapped_column(primary_key=True)
+    item_type: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(200))
+    seen_at: Mapped[datetime]
+    severity: Mapped[str] = mapped_column(String(8))
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))

@@ -14,6 +14,16 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.event_bus.topics import EVENTS_TOPIC
 
 
+def _payload(event: EventIn) -> dict[str, object]:
+    payload = event.model_dump(
+        mode="json", include={"occurred_at", "actor", "session_id", "source", "attributes"}
+    )
+    # Stored only when sent.
+    if event.source is None:
+        del payload["source"]
+    return payload
+
+
 async def store_events(
     factory: SessionFactory, org_id: UUID, app_id: UUID, events: Sequence[EventIn]
 ) -> list[EventResult]:
@@ -51,9 +61,7 @@ async def store_events(
                     "app_id": app_id,
                     "event_id": event_id,
                     "type": event.type.value,
-                    "payload": event.model_dump(
-                        mode="json", include={"occurred_at", "actor", "session_id", "attributes"}
-                    ),
+                    "payload": _payload(event),
                 }
                 for event_id, event in first.items()
                 if event_id in new

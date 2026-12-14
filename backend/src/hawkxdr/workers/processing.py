@@ -1,14 +1,16 @@
 """Process one message in one tenant transaction, at most once in effect."""
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.core.db.engine import SessionFactory
-from hawkxdr.core.db.models import Event, EventProcessing, GuardDecisionRecord
+from hawkxdr.core.db.models import Event, EventProcessing, GuardDecisionRecord, IncidentRecord
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.event_bus import Envelope
-from hawkxdr.event_bus.topics import GUARD_DECISION_TYPE
+from hawkxdr.event_bus.topics import GUARD_DECISION_TYPE, INCIDENT_TYPES
+from hawkxdr.incidents.engine import Change, Correlator, item_from_decision, item_from_event
 from hawkxdr.workers.registry import HandlerContext, HandlerRegistry
 
 
@@ -16,9 +18,12 @@ class PermanentError(Exception):
     """Retrying cannot help; the message goes to the dead-letter queue."""
 
 
-async def _require_decision(session: AsyncSession, envelope: Envelope) -> None:
+log = structlog.get_logger(__name__)
+
+
+async def _decision(session: AsyncSession, envelope: Envelope) -> GuardDecisionRecord:
     found = await session.scalar(
-        select(GuardDecisionRecord.id).where(
+        select(GuardDecisionRecord).where(
             GuardDecisionRecord.id == envelope.event_row_id,
             GuardDecisionRecord.created_at == envelope.received_at,
             GuardDecisionRecord.app_id == envelope.app_id,
@@ -27,37 +32,69 @@ async def _require_decision(session: AsyncSession, envelope: Envelope) -> None:
     if found is None:
         # Decisions are committed before they are published, so this is final.
         raise PermanentError("guard decision not found")
+    return found
 
 
-async def process(sessions: SessionFactory, registry: HandlerRegistry, envelope: Envelope) -> bool:
-    """Record the event as processed and run its handlers.
+async def _require_incident(session: AsyncSession, envelope: Envelope) -> None:
+    found = await session.scalar(
+        select(IncidentRecord.id).where(IncidentRecord.id == envelope.event_row_id)
+    )
+    if found is None:
+        raise PermanentError("incident not found")
+
+
+async def process(
+    sessions: SessionFactory,
+    registry: HandlerRegistry,
+    correlator: Correlator,
+    envelope: Envelope,
+) -> bool:
+    """Record the message as processed, run its handlers and correlate it.
 
     Returns ``False``, doing nothing, if it was already processed. The record is
     inserted first: a concurrent duplicate waits on the key until this commits.
     """
+    # An incident is announced more than once, so its messages are told apart.
+    announces_incident = envelope.type in INCIDENT_TYPES
+    processed_id = envelope.message_id if announces_incident else envelope.event_row_id
+    changes: list[Change] = []
     async with tenant_session(sessions, envelope.org_id) as session:
         claimed = await session.scalar(
             insert(EventProcessing)
-            .values(org_id=envelope.org_id, event_row_id=envelope.event_row_id)
+            .values(org_id=envelope.org_id, event_row_id=processed_id)
             .on_conflict_do_nothing()
             .returning(EventProcessing.event_row_id)
         )
         if claimed is None:
             return False
-        if envelope.type == GUARD_DECISION_TYPE:
-            # Handlers are for events. Nothing consumes decisions until detection does.
-            await _require_decision(session, envelope)
-            return True
-        event = await session.scalar(
-            select(Event).where(
-                Event.id == envelope.event_row_id,
-                Event.received_at == envelope.received_at,
-                Event.app_id == envelope.app_id,
+        if announces_incident:
+            # Alerts will consume these; until then they are only acknowledged.
+            await _require_incident(session, envelope)
+        elif envelope.type == GUARD_DECISION_TYPE:
+            # Handlers are for events. Decisions are only correlated.
+            decision = await _decision(session, envelope)
+            changes = await correlator.correlate(session, item_from_decision(decision))
+        else:
+            event = await session.scalar(
+                select(Event).where(
+                    Event.id == envelope.event_row_id,
+                    Event.received_at == envelope.received_at,
+                    Event.app_id == envelope.app_id,
+                )
             )
-        )
-        if event is None:
-            # Events are committed before they are published, so this is final.
-            raise PermanentError("event not found")
-        for handler in registry.handlers_for(event.type):
-            await handler(HandlerContext(session=session, envelope=envelope, event=event))
+            if event is None:
+                # Events are committed before they are published, so this is final.
+                raise PermanentError("event not found")
+            for handler in registry.handlers_for(event.type):
+                await handler(HandlerContext(session=session, envelope=envelope, event=event))
+            changes = await correlator.correlate(session, item_from_event(event))
+    # After the commit, so the log never reports a change that did not happen.
+    for change in changes:
+        if change.kind != "joined":
+            log.warning(
+                f"incident_{change.kind}",
+                org_id=str(envelope.org_id),
+                incident_id=str(change.incident_id),
+                rule_id=change.rule_id,
+            )
     return True

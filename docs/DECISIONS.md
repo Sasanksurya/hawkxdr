@@ -156,3 +156,25 @@
 | Decision | Alternatives | Why |
 |---|---|---|
 | The test Postgres fixture logs in as the owner over TCP, retrying for up to 30 s, before migrating. Cause of the CI failures: testcontainers 4.15.0 ignores `times=2`, so the log wait could end on the temporary init server, which has no TCP listener | A fixed sleep; count the log lines ourselves | A login tests what Alembic needs and returns as soon as it works. A sleep is too short on a slow runner and wasted on a fast one. A log line says nothing about the published port. |
+
+## Stage 3a
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| Correlation rules are modules in `incidents/rules/`, found at start-up; the engine knows only `match`, window, threshold and severity | Rules in the engine; rules in Rego | A rule is added without touching the engine. Counting over time needs the database, which OPA does not have. |
+| Correlation runs in the worker's transaction, with the processing record | A second consumer group; a periodic scan | The incident, its items, the outbox message and the record commit together, so there is no half-done state. |
+| One incident is guaranteed by advisory locks on each (org, app, rule, key), taken in sorted order, with a partial unique index on the active incident and one incident per item and rule | Check then insert; serializable isolation; the unique index alone | Without the lock two workers can each see 4 of 5 failures and open none. The constraints stop a path that misses the lock. |
+| Items below a threshold are kept in `correlation_signals` | Query events and decisions again; counters in Redis | One shape for every item type and rule, deletable once used, and transactional. |
+| Windows use the server's receive time | The client's `occurred_at` | A client cannot shift its own failures apart. |
+| An incident takes items until a whole window passes with none | A fixed window from the first item | A sustained attack stays one incident and one alert. |
+| Statuses: open → acknowledged → resolved, or open → resolved. Who and when are kept on the incident; `--actor` is self-declared | Free changes; reopening; a history table | Each move happens at most once, so four columns hold the history. Verified identity comes with the console (7). |
+| After a resolve, items received before it are not counted for that key | Count them | A backlog must not reopen what someone has just closed. |
+| Incidents hold IDs, a type label and time; titles come from rules | Copy payloads or matches | The platform must not become a second copy of customer data. Masked evidence is 3b. |
+| Correlation keys hold actor, session and source IDs as received, scoped to org and application | Hash them; scope to org only | An analyst must see who it is, and the IDs are already in events. Applications have separate user spaces. They stay out of titles, spans and logs. |
+| Brute force counts by actor and by source, actor first, and an item joins one incident | Actor only; two rules | Catches both password guessing and spraying, and 5 failures by one actor from one source give one incident. |
+| Failed logins are a new type `auth.login_failed` with a top-level `source` | `auth.login` with an outcome attribute; `attributes.source` | Correlation never has to read free-form attributes. |
+| Failed authentication against HawkXDR's own API keys is not counted | Count in the API | The organization in a bad key is unverified, so anyone could open incidents for a tenant, and intake has no rate limit. |
+| A block counts if the policy decided it, except dry run, kill switch and engine errors. Critical secret rules count in every mode | Count what the caller was told | `alert_only` tenants still want incidents; a leaked key is real whatever was answered. |
+| `brute_force_login` has no tags; other incidents take their matches' tags | Force an ATLAS or OWASP entry | The registry has nothing that honestly describes password guessing. |
+| Escalation means the severity rose, and writes `incident.escalated`; workers deduplicate incident messages by message ID | By incident ID | An incident is announced more than once. |
+| CLI only; no read endpoint | `GET /v1/incidents` | Reading needs its own authentication: API keys are for sending. |
