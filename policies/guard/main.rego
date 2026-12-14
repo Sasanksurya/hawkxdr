@@ -2,9 +2,11 @@
 #
 # Rules live in packages under data.hawkxdr.guard.rules, one file each. A rule adds
 # an object to its package's `matches` set:
-#   {"rule_id", "effect": "block" | "alert", "severity", "reason", "tags"}
-# `reason` is stored and returned to the caller, so it must never quote the input.
+#   {"rule_id", "effect": "block" | "alert", "severity", "reason"}
+# Its tags come from tags.rego, keyed by rule_id. `reason` is stored and returned to the caller, so it must never quote the input.
 package hawkxdr.guard
+
+import data.hawkxdr.guard.tags
 
 found contains match if {
 	some name
@@ -32,7 +34,7 @@ reported contains reportable if {
 		"rule_id": object.get(match, "rule_id", "unknown"),
 		"severity": object.get(match, "severity", "critical"),
 		"reason": object.get(match, "reason", ""),
-		"tags": object.get(match, "tags", []),
+		"tags": object.get(tags.by_rule, object.get(match, "rule_id", "unknown"), object.get(match, "tags", [])),
 	}
 }
 
