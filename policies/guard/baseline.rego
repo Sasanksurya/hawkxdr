@@ -15,7 +15,6 @@ matches contains match if {
 		"effect": "block",
 		"severity": "medium",
 		"reason": "content is larger than the configured limit",
-		"tags": ["baseline", "size"],
 	}
 }
 
@@ -26,6 +25,5 @@ matches contains match if {
 		"effect": "block",
 		"severity": "medium",
 		"reason": "stage is missing or unknown",
-		"tags": ["baseline", "schema"],
 	}
 }

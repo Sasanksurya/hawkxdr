@@ -66,3 +66,18 @@ test_unknown_effect_blocks if {
 	decision := guard.decision with input as object.union(request, {"sample_effect": "warn"})
 	decision.action == "block"
 }
+
+test_tags_come_from_the_registry if {
+	decision := guard.decision with input as object.union(request, {"content_bytes": 11})
+	decision.matches[0].tags == ["owasp-llm:LLM10"]
+}
+
+test_registry_uses_only_known_tags if {
+	every rule_id, rule_tags in data.hawkxdr.guard.tags.by_rule {
+		count(rule_tags) > 0
+		every tag in rule_tags {
+			tag in data.hawkxdr.guard.tags.vocabulary
+		}
+		rule_id != ""
+	}
+}
