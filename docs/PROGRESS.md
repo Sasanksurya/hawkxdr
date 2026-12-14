@@ -104,3 +104,13 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - The API's database role can change incidents, as the CLI shares it; transitions are
   enforced by the code and are not hash chained (6).
 - CI changes for 3a have not run on GitHub (not pushed).
+- One burst can open more than one incident (and, with 3c, more than one alert):
+  - `brute_force_login`: a failure joins its actor's active incident, then its source's, else
+    counts under both; the actor key opens first. Two incidents need two separate sets of 5 or
+    more failures: `alice` 5 times then `bob` 5 times from one address gives two, the same ten
+    interleaved give one for the address. 5 failures by one actor from one source give one.
+  - A blocked check holding a provider key, private key or connection string counts for
+    `critical_single_match` (actor, else session, else application; opens at the 1st) and
+    `repeated_guard_blocks` (actor, then session; opens at the 5th): 5 by one actor give two.
+  - Different actors, sessions or applications get their own incidents, and resolving one
+    mid-burst lets later items open another.
