@@ -5,7 +5,7 @@ RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy
 # The OPA that Compose runs, so nothing needs installing.
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
-.PHONY: up down roles migrate gate test lint typecheck fmt policy eval
+.PHONY: up down roles migrate gate bench-guard test lint typecheck fmt policy eval
 
 up:
 	$(COMPOSE) up -d --build
@@ -24,6 +24,11 @@ migrate:
 # Stage gate against the running stack (`make up` first).
 gate:
 	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/gate.py
+
+# Guard latency against the running stack (`make up` first); rewrites the numbers in
+# docs/EVALS.md. BENCH_ARGS takes the script's options, such as --no-write.
+bench-guard:
+	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/bench_guard.py $(BENCH_ARGS)
 
 test:
 	$(UV) pytest
