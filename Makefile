@@ -1,9 +1,9 @@
 COMPOSE := docker compose -f deploy/docker-compose.yml
 UV := uv run --directory backend --locked
 # One ruff configuration for the backend, SDK and examples.
-RUFF_PATHS := --config pyproject.toml . ../sdk ../examples
+RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy
 
-.PHONY: up down roles migrate test lint typecheck fmt
+.PHONY: up down roles migrate gate test lint typecheck fmt
 
 up:
 	$(COMPOSE) up -d --build
@@ -18,6 +18,10 @@ roles:
 
 migrate:
 	$(COMPOSE) run --rm --build migrate
+
+# Stage gate against the running stack (`make up` first).
+gate:
+	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/gate.py
 
 test:
 	$(UV) pytest

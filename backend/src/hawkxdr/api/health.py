@@ -6,6 +6,7 @@ from typing import Literal
 
 import structlog
 from fastapi import APIRouter, Request, Response, status
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -57,10 +58,12 @@ async def readyz(request: Request, response: Response) -> Readiness:
     """Report whether Postgres and Redis are reachable."""
     resources = get_resources(request.app)
     limit = resources.settings.readiness_timeout_seconds
-    postgres, redis = await asyncio.gather(
-        _check("postgres", _ping_postgres(resources.engine), limit),
-        _check("redis", resources.redis.ping(), limit),
-    )
+    # Probes are frequent and uninteresting; keep them out of the traces.
+    with suppress_instrumentation():
+        postgres, redis = await asyncio.gather(
+            _check("postgres", _ping_postgres(resources.engine), limit),
+            _check("redis", resources.redis.ping(), limit),
+        )
     checks: dict[str, CheckResult] = {"postgres": postgres, "redis": redis}
     ready = all(result == "ok" for result in checks.values())
     if not ready:

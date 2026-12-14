@@ -27,6 +27,21 @@ class LoggingSettings(_EnvSettings):
     log_level: LogLevel = "INFO"
 
 
+class TracingSettings(_EnvSettings):
+    """Whether to export traces. The OpenTelemetry SDK reads the other ``OTEL_*`` names."""
+
+    otel_sdk_disabled: bool = False
+    otel_exporter_otlp_endpoint: str | None = None
+    otel_exporter_otlp_traces_endpoint: str | None = None
+    otel_service_name: str | None = None
+
+    @property
+    def enabled(self) -> bool:
+        """Tracing needs somewhere to send spans."""
+        endpoint = self.otel_exporter_otlp_endpoint or self.otel_exporter_otlp_traces_endpoint
+        return bool(endpoint) and not self.otel_sdk_disabled
+
+
 class DatabaseSettings(LoggingSettings):
     """Runtime database access as the ``hawkxdr_app`` role."""
 
@@ -90,6 +105,8 @@ class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings):
     signature_tolerance_seconds: int = Field(default=300, ge=1, le=3600)
     backlog_cache_seconds: float = Field(default=1.0, ge=0)
     backpressure_retry_after_seconds: int = Field(default=5, ge=1)
+    # Unpublished outbox rows at which intake returns 503, so a stopped relay is noticed.
+    outbox_intake_limit: int = Field(default=50_000, ge=1, le=10_000_000)
 
 
 class _ProcessSettings(DatabaseSettings, EventBusSettings):
@@ -122,6 +139,10 @@ class WorkerSettings(_ProcessSettings):
     # A message idle this long belonged to a crashed worker and is taken over.
     worker_claim_idle_seconds: float = Field(default=60.0, gt=0)
     worker_block_seconds: float = Field(default=1.0, gt=0)
+    # While Postgres or Redis is down, consumption pauses and is probed this often.
+    worker_outage_backoff_base_seconds: float = Field(default=0.5, gt=0)
+    worker_outage_backoff_max_seconds: float = Field(default=10.0, gt=0)
+    worker_probe_timeout_seconds: float = Field(default=2.0, gt=0)
 
     @model_validator(mode="after")
     def _every_task_can_get_a_connection(self) -> Self:

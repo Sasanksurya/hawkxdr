@@ -57,6 +57,10 @@ class EventBus(Protocol):
         """Take over messages that another consumer has left pending too long."""
         ...
 
+    async def hold(self, consumer: str, deliveries: Sequence[Delivery]) -> None:
+        """Keep messages with ``consumer``, without counting another delivery."""
+        ...
+
     async def ack(self, delivery: Delivery) -> None:
         """Mark a message as done."""
         ...

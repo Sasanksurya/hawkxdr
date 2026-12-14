@@ -136,7 +136,8 @@ class RedisStreamBus:
         with _translated():
             async with self._redis.pipeline(transaction=False) as pipeline:
                 for envelope in envelopes:
-                    pipeline.xadd(self._stream, {"body": envelope.model_dump_json(), "attempt": 1})
+                    body = envelope.model_dump_json(exclude_none=True)
+                    pipeline.xadd(self._stream, {"body": body, "attempt": 1})
                 await pipeline.execute()
             await self._eval(_TRIM, [self._stream], self._maxlen)
 
@@ -210,6 +211,19 @@ class RedisStreamBus:
                     if cursor == "0-0":
                         break
         return found
+
+    async def hold(self, consumer: str, deliveries: Sequence[Delivery]) -> None:
+        """Reset the idle time of pending entries. ``JUSTID`` keeps their delivery count."""
+        with _translated():
+            for delivery in deliveries:
+                await self._redis.xclaim(
+                    delivery.source,
+                    self._group,
+                    consumer,
+                    min_idle_time=0,
+                    message_ids=[delivery.entry_id],
+                    justid=True,
+                )
 
     async def ack(self, delivery: Delivery) -> None:
         """Acknowledge the entry."""

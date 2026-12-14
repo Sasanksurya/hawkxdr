@@ -73,3 +73,24 @@
 | Heartbeat file healthcheck | HTTP server in relay and worker | No port or extra dependency. A dependency outage does not restart them. |
 | Role script is idempotent; `make roles` adds roles to an existing volume | Recreate the volume; give migrations `CREATEROLE` | Keeps data, and the owner stays unable to create roles. |
 | 14 attempts, delays doubling from 1 s to a 60 s cap (4 to 8 minutes) | 5 attempts (about 15 s); fewer, longer delays | A short outage should not dead-letter work, and a low cap resumes soon after recovery. A message that always fails takes longer to surface. |
+
+## Stage 1d
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| One trace per request, with a publish and process branch per event | A new root trace per event, linked to the request | The trace stays connected from intake to worker. A single-event request is exactly one trace per event. |
+| Relay batch span is its own trace, linked both ways to each event | Parent the batch on one of the events | A batch covers many traces. |
+| `traceparent` in the outbox payload and as an optional envelope field, omitted when tracing is off; schema version stays 1 | New columns; bus headers; version 2 | No schema change, and without tracing the message is unchanged. A worker from before 1d would dead-letter a traced message, so upgrade workers before the relay. |
+| Incoming trace context is ignored; the API returns `X-HawkXDR-Trace-Id` | Continue the client's trace | Unauthenticated input must not choose trace IDs or force sampling. |
+| Allowlist applied in the span exporter: no SQL text, Redis arguments, URLs, events or error text | Configure each instrumentation; scrub in the Collector | One place covers every library, and nothing sensitive leaves the process. Errors are read from the logs, found by `trace_id`. |
+| OTLP over HTTP; on only when an endpoint is set | gRPC; on by default | Fewer dependencies, and no exporter retrying against nothing. |
+| SQLAlchemy engines instrumented with `EngineTracer` | `SQLAlchemyInstrumentor().instrument(engine=...)` | The instrumentor accepts only one engine per process. It is internal API, pinned by `uv.lock`. |
+| Polling, heartbeats and health probes are not traced | Trace everything | Idle services would bury event traces. |
+| `jaegertracing/jaeger` 2.x, in-memory, UI on 127.0.0.1 | `all-in-one` 1.x | 1.x is end of life. The gate uses the `/api/v3` query API. |
+| Outage = a connection, shutdown, disk or read-only SQLSTATE, a bus error, or a failed `SELECT 1` | Judge by exception type | Handlers raise timeouts and connection errors of their own. |
+| The database is probed when the handler deadline passes, before cancelling | Probe afterwards | Cancelling waits for the connection and can outlast a short outage. |
+| A paused worker keeps its messages with `XCLAIM ... JUSTID` | Leave them idle; park them in the retry set | Idle messages are taken over, and each takeover counts as an attempt. `JUSTID` does not count. |
+| After an outage, takeover waits 20 s | Resume at once | Holders reclaim their own messages first. |
+| Outbox depth from a `SECURITY DEFINER` function, owned by `hawkxdr_owner` with a read policy on unpublished rows | Let the app role read all rows; relay publishes the depth to Redis | The API learns one capped number. A stopped relay could not publish it. |
+| Outbox limit 50,000, cached like the backlog | One combined limit | The two queues fail for different reasons. |
+| The gate is a host script using the SDK, `docker compose exec` and Jaeger | A test with its own containers; a service in the stack | It checks the stack as deployed, and needs no published database port or copied credential. |

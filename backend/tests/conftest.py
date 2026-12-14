@@ -9,7 +9,7 @@ import secrets
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -81,6 +81,13 @@ def alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="session")
 def postgres() -> Iterator[Postgres]:
+    with postgres_server() as (server, _):
+        yield server
+
+
+@contextmanager
+def postgres_server() -> Iterator[tuple[Postgres, DockerContainer]]:
+    """Run a migrated Postgres of its own."""
     superuser, owner, app, relay = (secrets.token_hex(16) for _ in range(4))
     container = (
         DockerContainer("postgres:16")
@@ -106,7 +113,7 @@ def postgres() -> Iterator[Postgres]:
             relay_password=relay,
         )
         alembic(server.owner_url, "upgrade", "head")
-        yield server
+        yield server, container
 
 
 @pytest.fixture(scope="session")

@@ -4,6 +4,7 @@ import asyncio
 
 import structlog
 
+from hawkxdr.core import tracing
 from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.process import stop_on_signals
@@ -27,6 +28,7 @@ async def serve(settings: WorkerSettings) -> None:
     finally:
         await bus.close()
         await engine.dispose()
+        tracing.flush()
         log.info("worker_stopped", consumer=worker.name)
 
 
@@ -34,6 +36,7 @@ def main() -> None:
     """Load settings and run."""
     settings = WorkerSettings()
     configure_logging(settings.log_level)
+    tracing.configure("hawkxdr-worker")
     asyncio.run(serve(settings))
 
 

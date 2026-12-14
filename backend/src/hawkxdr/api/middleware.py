@@ -5,10 +5,13 @@ import time
 from uuid import uuid4
 
 import structlog
+from opentelemetry import trace
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 HEADER = "x-request-id"
+# Lets a caller, or the gate check, find the request's trace.
+TRACE_HEADER = "x-hawkxdr-trace-id"
 # A caller-supplied ID is logged and echoed, so only a safe shape is accepted.
 _SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 log = structlog.get_logger(__name__)
@@ -35,7 +38,11 @@ class RequestContextMiddleware:
             nonlocal status_code
             if message["type"] == "http.response.start":
                 status_code = message["status"]
-                MutableHeaders(scope=message)[HEADER] = request_id
+                headers = MutableHeaders(scope=message)
+                headers[HEADER] = request_id
+                span = trace.get_current_span().get_span_context()
+                if span.is_valid:
+                    headers[TRACE_HEADER] = trace.format_trace_id(span.trace_id)
             await send(message)
 
         started = time.perf_counter()

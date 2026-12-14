@@ -9,6 +9,11 @@ dependencies = [
     "asyncpg>=0.32.0",
     "cryptography>=51.0.1",
     "fastapi>=0.168.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+    "opentelemetry-instrumentation-fastapi>=0.67b1",
+    "opentelemetry-instrumentation-redis>=0.67b1",
+    "opentelemetry-instrumentation-sqlalchemy>=0.67b1",
+    "opentelemetry-sdk>=1.46.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "redis>=8.2.0",
@@ -50,7 +55,7 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "migrations", "../sdk/src", "../examples"]
+files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py"]
 mypy_path = "src:../sdk/src"
 plugins = ["pydantic.mypy"]
 

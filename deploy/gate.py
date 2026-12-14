@@ -1,0 +1,326 @@
+"""Stage 1 gate check against the running Compose stack: ``make gate``.
+
+Creates two tenants, attacks and uses the API as a client would, reads the database
+as the runtime role and looks the trace up in Jaeger. Prints a PASS/FAIL table and
+exits non-zero if anything fails. API keys and signing secrets stay in memory and
+are never printed.
+
+``HAWKXDR_URL`` and ``JAEGER_URL`` override the local addresses.
+"""
+
+import asyncio
+import json
+import os
+import sys
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+
+from hawkxdr_sdk import Event, HawkXDRClient, Signer
+
+COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("docker-compose.yml"))]
+API_URL = os.environ.get("HAWKXDR_URL", "http://127.0.0.1:8000")
+JAEGER_URL = os.environ.get("JAEGER_URL", "http://127.0.0.1:16686")
+PATH = "/v1/events"
+WORKERS = 2
+WAIT_SECONDS = 45.0
+
+
+class Failed(Exception):
+    """A check did not hold. The message must never contain a credential."""
+
+
+def require(condition: object, message: str) -> None:
+    """Fail the current check with ``message`` unless ``condition`` holds."""
+    if not condition:
+        raise Failed(message)
+
+
+async def compose(*args: str) -> str:
+    """Run a Compose command and return its stdout, which may hold secrets."""
+    process = await asyncio.create_subprocess_exec(
+        *COMPOSE, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    async with asyncio.timeout(WAIT_SECONDS):
+        out, err = await process.communicate()
+    if process.returncode != 0:
+        # Only stderr: the admin CLI prints credentials on stdout.
+        last = err.decode(errors="replace").strip().splitlines()[-1:]
+        raise Failed(f"`docker compose {' '.join(args[:4])}` failed: {' '.join(last)}")
+    return out.decode()
+
+
+async def admin(*args: str) -> dict[str, str]:
+    """Run ``hawkxdr-admin`` in the API container and parse its ``name: value`` lines."""
+    output = await compose("exec", "-T", "api", "hawkxdr-admin", *args)
+    return dict(line.split(": ", 1) for line in output.splitlines() if ": " in line)
+
+
+async def count(org_id: UUID, query: str) -> int:
+    """Run a count as ``hawkxdr_app`` with the organization setting of ``org_id``.
+
+    Every value interpolated into these queries is a UUID or name made here.
+    """
+    sql = f"SET app.current_org_id = '{org_id}'; {query}"
+    output = await compose(
+        "exec", "-T", "postgres", "psql", "-U", "hawkxdr_app", "-d", "hawkxdr",
+        "-qtAX", "-v", "ON_ERROR_STOP=1", "-c", sql,
+    )  # fmt: skip
+    return int(output.strip())
+
+
+async def eventually(read: Callable[[], Awaitable[bool]], what: str) -> None:
+    """Poll until ``read`` is true."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not await read():
+        require(time.monotonic() < deadline, f"timed out waiting for {what}")
+        await asyncio.sleep(0.5)
+
+
+class Recorder(httpx.AsyncHTTPTransport):
+    """Remember the last response, for headers the SDK does not return."""
+
+    last: httpx.Response | None = None
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """Send and remember."""
+        self.last = await super().handle_async_request(request)
+        return self.last
+
+
+@dataclass(frozen=True)
+class Tenant:
+    """One organization with an application and its credentials."""
+
+    org_id: UUID
+    app_id: UUID
+    signer: Signer
+
+
+@dataclass
+class Gate:
+    """State shared by the checks, which run in order."""
+
+    tenants: dict[str, Tenant] = field(default_factory=dict)
+    event: Event | None = None
+    trace_id: str = ""
+
+    def tenant(self, name: str) -> Tenant:
+        """Return a tenant made by the setup check."""
+        require(name in self.tenants, "tenant setup did not complete")
+        return self.tenants[name]
+
+    async def stack(self) -> None:
+        """Wait for a ready API and healthy workers, as they need a moment after `make up`."""
+
+        async def ready() -> bool:
+            try:
+                async with httpx.AsyncClient(timeout=5) as client:
+                    response = await client.get(f"{API_URL}/readyz")
+            except httpx.TransportError:
+                return False
+            lines = (await compose("ps", "--format", "json", "worker")).splitlines()
+            healthy = sum(json.loads(line).get("Health") == "healthy" for line in lines)
+            return response.status_code == 200 and healthy >= WORKERS
+
+        await eventually(ready, f"a ready API and {WORKERS} healthy workers")
+
+    async def setup(self) -> None:
+        """Create tenants A and B through the admin CLI."""
+        for name in ("A", "B"):
+            created = await admin("create-org", f"gate-{name}-{uuid4().hex[:12]}")
+            org = created["org_id"]
+            app = (await admin("create-app", "--org-id", org, "gate"))["app_id"]
+            ids = ["--org-id", org, "--app-id", app]
+            key = await admin("issue-api-key", *ids, "--name", "gate", "--scope", "events:write")
+            secret = await admin("issue-signing-secret", *ids)
+            signer = Signer(key["api_key"], secret["key_id"], secret["signing_secret"])
+            self.tenants[name] = Tenant(UUID(org), UUID(app), signer)
+
+    async def send(self, tenant: Tenant, event: Event) -> tuple[str, str]:
+        """Send with the SDK and return the event's status and the trace ID."""
+        transport = Recorder()
+        async with HawkXDRClient(API_URL, tenant.signer, transport=transport) as client:
+            [result] = await client.send_events([event])
+        response = transport.last
+        if response is None or response.status_code != 202:
+            raise Failed("not answered with 202")
+        return result.status, response.headers.get("x-hawkxdr-trace-id", "")
+
+    async def stored(self, tenant: Tenant, event: Event) -> int:
+        """How many rows of ``event`` the tenant has."""
+        return await count(
+            tenant.org_id,
+            f"SELECT count(*) FROM events WHERE event_id = '{event['event_id']}'",  # noqa: S608
+        )
+
+    async def processing_rows(self, tenant: Tenant, event: Event) -> int:
+        """How many processing records ``event`` has."""
+        return await count(
+            tenant.org_id,
+            "SELECT count(*) FROM event_processing p JOIN events e ON e.id = p.event_row_id "  # noqa: S608
+            f"WHERE e.event_id = '{event['event_id']}'",
+        )
+
+    async def accepted(self) -> None:
+        """A's event is accepted, stored once and processed once."""
+        a = self.tenant("A")
+        event = new_event()
+        status, self.trace_id = await self.send(a, event)
+        require(status == "accepted", f"reported {status}")
+        self.event = event
+        require(await self.stored(a, event) == 1, "not stored exactly once")
+
+        async def processed() -> bool:
+            return await self.processing_rows(a, event) > 0
+
+        await eventually(processed, "the event_processing row")
+        require(await self.processing_rows(a, event) == 1, "more than one processing row")
+
+    async def traced(self) -> None:
+        """Jaeger holds one connected trace from intake to worker."""
+        require(self.trace_id, "the API returned no trace ID; is tracing enabled?")
+        spans: list[dict[str, Any]] = []
+
+        async def complete() -> bool:
+            async with httpx.AsyncClient(timeout=5) as client:
+                response = await client.get(f"{JAEGER_URL}/api/v3/traces/{self.trace_id}")
+            if response.status_code != 200:
+                return False
+            spans[:] = [
+                span
+                for resource in response.json()["result"]["resourceSpans"]
+                for scope in resource["scopeSpans"]
+                for span in scope["spans"]
+            ]
+            return connected(spans)
+
+        await eventually(complete, "a connected trace (intake, publish, process) in Jaeger")
+
+    async def refused(self, body: bytes, headers: dict[str, str]) -> None:
+        """Expect 401 for these bytes."""
+        async with httpx.AsyncClient(base_url=API_URL, timeout=10) as client:
+            response = await client.post(PATH, content=body, headers=headers)
+        require(response.status_code == 401, f"expected 401, got {response.status_code}")
+
+    async def tampered(self) -> None:
+        """Refuse and do not store a body changed after signing."""
+        a = self.tenant("A")
+        event = new_event()
+        headers = a.signer.headers("POST", PATH, body_of(event))
+        await self.refused(body_of(event).replace(b"success", b"failure"), headers)
+        require(await self.stored(a, event) == 0, "the tampered event was stored")
+
+    async def replayed(self) -> None:
+        """Accept the same signed request only once."""
+        a = self.tenant("A")
+        body = body_of(new_event())
+        headers = a.signer.headers("POST", PATH, body)
+        async with httpx.AsyncClient(base_url=API_URL, timeout=10) as client:
+            first = await client.post(PATH, content=body, headers=headers)
+        require(first.status_code == 202, f"first request got {first.status_code}")
+        await self.refused(body, headers)
+
+    async def expired(self) -> None:
+        """Refuse and do not store a request signed an hour ago."""
+        a = self.tenant("A")
+        event = new_event()
+        body = body_of(event)
+        headers = a.signer.headers("POST", PATH, body, timestamp=int(time.time()) - 3600)
+        await self.refused(body, headers)
+        require(await self.stored(a, event) == 0, "the expired event was stored")
+
+    async def isolated(self) -> None:
+        """With A's organization setting, none of B's rows are visible."""
+        a, b = self.tenant("A"), self.tenant("B")
+        status, _ = await self.send(b, new_event())
+        require(status == "accepted", f"B's event was reported {status}")
+        for table in ("events", "event_keys", "applications", "api_keys"):
+            query = f"SELECT count(*) FROM {table} WHERE org_id = '{b.org_id}'"  # noqa: S608
+            require(await count(b.org_id, query) > 0, f"B has no rows in {table} to protect")
+            seen = await count(a.org_id, query)
+            require(seen == 0, f"A sees {seen} of B's rows in {table}")
+
+    async def duplicate(self) -> None:
+        """Report A's event, sent again, as a duplicate and store nothing."""
+        a = self.tenant("A")
+        if self.event is None:
+            raise Failed("no event was accepted earlier")
+        status, _ = await self.send(a, self.event)
+        require(status == "duplicate", f"reported {status}")
+        require(await self.stored(a, self.event) == 1, "stored more than once")
+        require(await self.processing_rows(a, self.event) == 1, "processed more than once")
+
+
+def new_event() -> Event:
+    """Return a fresh login event."""
+    return {
+        "event_id": uuid4().hex,
+        "type": "auth.login",
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "actor": {"type": "user", "id": "gate-user"},
+        "attributes": {"outcome": "success"},
+    }
+
+
+def body_of(event: Event) -> bytes:
+    """Return the request body carrying ``event``."""
+    return json.dumps({"events": [event]}).encode()
+
+
+def connected(spans: Sequence[dict[str, Any]]) -> bool:
+    """Whether a worker span descends through the publish span from the intake span."""
+    by_id = {span["spanId"]: span for span in spans}
+    for span in spans:
+        names = []
+        current: dict[str, Any] | None = span
+        while current is not None:
+            names.append(current["name"])
+            current = by_id.get(current.get("parentSpanId", ""))
+        if names == ["events.process", "events.publish", f"POST {PATH}"]:
+            return True
+    return False
+
+
+async def main() -> int:
+    """Run every check, print the table and return the exit code."""
+    gate = Gate()
+    checks = [
+        ("stack ready, 2 healthy workers", gate.stack),
+        ("tenants A and B created", gate.setup),
+        ("signed event: 202, stored once, processed once", gate.accepted),
+        ("its trace is in Jaeger, intake to worker", gate.traced),
+        ("tampered body: 401", gate.tampered),
+        ("replayed nonce: 401", gate.replayed),
+        ("expired timestamp: 401", gate.expired),
+        ("tenant A cannot read tenant B", gate.isolated),
+        ("duplicate event_id: stored once", gate.duplicate),
+    ]
+    results: list[tuple[str, str]] = []
+    for name, check in checks:
+        try:
+            await check()
+        except Exception as error:
+            # Other exceptions are reported by type only, so nothing sensitive leaks.
+            detail = str(error) if isinstance(error, Failed) else type(error).__name__
+            results.append((name, detail))
+        else:
+            results.append((name, ""))
+
+    width = max(len(name) for name, _ in results)
+    print(f"\n{'CHECK':<{width}}  RESULT")
+    for name, detail in results:
+        print(f"{name:<{width}}  {f'FAIL  {detail}' if detail else 'PASS'}")
+    failures = sum(bool(detail) for _, detail in results)
+    print(f"\n{len(results) - failures} passed, {failures} failed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

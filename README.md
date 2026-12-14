@@ -21,6 +21,8 @@ curl http://127.0.0.1:8000/readyz
 The database roles and passwords are created when the Postgres volume is first
 initialised. To change a password later, alter the role or remove the volume.
 
+Jaeger, the local trace viewer, is at http://127.0.0.1:16686.
+
 **Upgrading a volume created before stage 1c:** set `HAWKXDR_RELAY_PASSWORD` in
 `deploy/.env`, then run `make roles` before `make up`.
 
@@ -66,6 +68,31 @@ docker compose -f deploy/docker-compose.yml exec api hawkxdr-admin dlq-list
 ```
 
 `dlq-replay <id>` delivers one again after the cause is fixed; `dlq-purge` deletes them all.
+
+While Postgres or Redis is down, workers stop consuming and messages wait; an outage costs
+no attempts. Intake also answers 503 once `OUTBOX_INTAKE_LIMIT` events are waiting for the
+relay.
+
+## Tracing
+
+The API, relay and workers export OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+Compose sends them to Jaeger; `OTEL_SDK_DISABLED=true` turns tracing off, and
+`OTEL_TRACES_SAMPLER` with `OTEL_TRACES_SAMPLER_ARG` (for example
+`parentbased_traceidratio` and `0.1`) samples. One request is one trace, with a branch per
+event. The API returns its ID in `X-HawkXDR-Trace-Id`, and JSON logs carry `trace_id` and
+`span_id`. Spans hold identifiers and outcomes, never event data, SQL or credentials.
+
+## Gate check
+
+```bash
+make up && make gate
+```
+
+`make gate` checks the running stack and prints PASS or FAIL per check, exiting non-zero on
+any failure: two healthy workers; a signed event accepted, stored and processed once, with a
+connected trace in Jaeger; tampered, replayed and expired requests refused with 401; one
+tenant unable to read another's rows; and a repeated `event_id` stored once. Each run leaves
+two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace sampling.
 
 ## Develop
 
