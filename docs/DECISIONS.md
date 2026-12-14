@@ -149,3 +149,4 @@
 | Compose runs 4 API processes (`API_WORKERS`, 1 outside Compose) | One process; more replicas | One process was at a full core under load while other cores had room. Each process has its own pools and settings cache, so overflow connections are lowered to 5. |
 | `last_used_at` is updated only when the key lookup finds it stale | An `UPDATE` on every request that changes nothing | Saves a round trip on every request. |
 | The benchmark is a Python script using the SDK, with span times from Jaeger | k6 or Locust | Nothing to install, and it exercises the real signing client. |
+| The API key and signing secret are read in one transaction, and checked afterwards in the same order as before | Two transactions; caching keys and secrets | About 9% more checks per second on one process, with no delay to revocation. A secret is now read, not yet decrypted, before the scope and timestamp checks. |

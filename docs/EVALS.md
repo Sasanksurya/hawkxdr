@@ -44,68 +44,102 @@ Measured 2026-12-14 with `make bench-guard`. This is a local single-machine meas
 - Stack: Docker Compose on that machine, API_WORKERS=4, 2 event workers, tracing on for every request. The load generator runs on the same machine.
 - Load: 200 warm-up checks (not counted), then 5000 at concurrency 10, then 500 one at a time.
 - Mix: 21% attack samples from the synthetic corpus, the rest normal; content median 49 bytes, largest 4135 bytes.
-- Answers at concurrency 10: alert 1009, allow 3384, block 607; 62 checks per second.
+- Answers at concurrency 10: alert 987, allow 3345, block 668; 66 checks per second.
 
-p99 at concurrency 10 is 517.3 ms, **over** the 50 ms target.
+p99 at concurrency 10 is 590.2 ms, **over** the 50 ms target.
 
 End to end, from the SDK call to its result (ms):
 
 | Run | Checks | p50 | p95 | p99 | max | Errors | Engine errors |
 |---|---|---|---|---|---|---|---|
-| concurrency 10 | 5000 | 174.8 | 338.2 | 517.3 | 1308.5 | 0 | 27 |
-| concurrency 1 | 500 | 26.3 | 42.7 | 56.8 | 86.6 | 0 | 0 |
+| concurrency 10 | 5000 | 78.5 | 413.5 | 590.2 | 1447.9 | 0 | 101 |
+| concurrency 1 | 500 | 26.3 | 40.9 | 49.0 | 100.0 | 0 | 0 |
 
 Inside the API during the concurrency 10 run, from up to 500 sampled Jaeger traces (ms). `guard.opa` is the OPA call alone. Nested spans overlap, so rows do not add up.
 
 | Span | Count | p50 | p95 | p99 | max |
 |---|---|---|---|---|---|
-| `POST /v1/guard/check` | 500 | 151.1 | 249.1 | 289.7 | 366.6 |
-| `guard.check` | 500 | 54.7 | 114.5 | 151.9 | 184.4 |
-| `guard.opa` | 500 | 12.6 | 31.2 | 47.9 | 101.5 |
-| `SET` | 500 | 5.7 | 12.0 | 17.4 | 90.1 |
-| `INSERT` | 1000 | 5.1 | 16.7 | 28.6 | 89.1 |
-| `SELECT` | 2504 | 4.3 | 15.4 | 25.7 | 93.6 |
+| `POST /v1/guard/check` | 500 | 51.4 | 264.7 | 313.1 | 346.4 |
+| `guard.check` | 500 | 27.4 | 158.0 | 209.8 | 241.0 |
+| `guard.opa` | 500 | 10.2 | 60.4 | 85.4 | 156.5 |
+| `SET` | 500 | 5.5 | 14.7 | 20.4 | 22.8 |
+| `INSERT` | 1000 | 1.9 | 19.3 | 27.9 | 123.5 |
+| `SELECT` | 2010 | 1.7 | 18.2 | 28.2 | 113.0 |
 <!-- guard-latency:end -->
 
 ### Before and after
 
-**The 50 ms p99 target is not met.** At concurrency 10 it is missed by about ten times, and
-one check at a time it sits around it (49 to 76 ms).
+**The 50 ms p99 target is not met.** At concurrency 10 it is missed by seven times or more.
+One check at a time, p99 ran from 47 to 100 ms across runs, with one at 356 ms.
 
-All runs on 2026-12-14 on the machine above. Latency in ms; "conc. 10" columns are at
-concurrency 10, and the last is p99 one check at a time.
+The block above is the latest run, and one of the worst: its p99 at concurrency 10 and its
+engine errors are well above the typical values below. All runs were on 2026-12-14 on that
+machine. Latency in ms; "p99 alone" is one check at a time.
 
-| Configuration | Checks | p50 | p95 | p99 | Checks/s | Engine errors | p99 alone |
-|---|---|---|---|---|---|---|---|
-| Before: 1 API process | 5000 | 217.8 | 393.3 | 572.9 | 42 | 13 | 59.9 |
-| `last_used_at` fix, 1 process | 5000 | 203.8 | 300.1 | 402.8 | 46 | 6 | 59.1 |
-| Fix, 2 processes | 5000 | 164.2 | 311.9 | 445.9 | 65 | 6 | 48.7 |
-| Fix, 4 processes, first run | 5000 | 71.6 | 330.7 | 452.6 | 70 | 11 | 76.4 |
-| Fix, 4 processes, second run | 5000 | 91.2 | 305.6 | 420.8 | 73 | 10 | 73.5 |
-| After: fix, 4 processes (the block above) | 5000 | 174.8 | 338.2 | 517.3 | 62 | 27 | 56.8 |
+First change: skip the no-op `last_used_at` update, and run more API processes.
 
-What changed and what did not: throughput rose by about half and the median fell, though the
-median varies widely between runs (72 to 175 ms). p99 did not measurably improve: the same
-configuration gave 341 to 573 ms across runs, which covers the difference.
+| Configuration (5000 checks, concurrency 10) | p50 | p95 | p99 | Checks/s | Engine errors | p99 alone |
+|---|---|---|---|---|---|---|
+| Start: 1 API process | 217.8 | 393.3 | 572.9 | 42 | 13 | 59.9 |
+| `last_used_at` fix, 1 process | 203.8 | 300.1 | 402.8 | 46 | 6 | 59.1 |
+| Fix, 2 processes | 164.2 | 311.9 | 445.9 | 65 | 6 | 48.7 |
+| Fix, 4 processes, run 1 | 71.6 | 330.7 | 452.6 | 70 | 11 | 76.4 |
+| Fix, 4 processes, run 2 | 91.2 | 305.6 | 420.8 | 73 | 10 | 73.5 |
+| Fix, 4 processes, run 3 | 174.8 | 338.2 | 517.3 | 62 | 27 | 56.8 |
 
-Experiments, to find where the time goes:
+Second change: authenticate in one database transaction instead of two. Old and new builds
+were run alternately, to keep drift out of the comparison.
+
+| 4 processes, median of 5 runs each (range) | Old: two transactions | New: one |
+|---|---|---|
+| p50 | 198.0 (175 to 214) | 182.4 (94 to 188) |
+| p95 | 334.6 (308 to 382) | 289.6 (281 to 347) |
+| p99 | 459.3 (427 to 488) | 413.5 (356 to 446) |
+| Checks/s | 61 (44 to 65) | 51 (50 to 77) |
+| Engine errors in 5000 | 8 (5 to 22) | 15 (13 to 17) |
+| p50 alone | 27.2 (26.7 to 29.2) | 24.7 (23.9 to 41.4) |
+| p99 alone | 68.7 (58 to 82) | 48.4 (47 to 98) |
+
+| 1 process, both runs | Old: two transactions | New: one |
+|---|---|---|
+| p50 | 200.7, 207.2 | 185.5, 186.3 |
+| p99 | 528.9, 420.6 | 396.5, 397.6 |
+| Checks/s | 46, 46 | 50, 50 |
+| Engine errors in 5000 | 17, 11 | 17, 12 |
+| p50 alone | 29.0, 25.6 | 26.5, 24.0 |
+| p99 alone | 99.0, 53.1 | 74.1, 47.6 |
+
+One process shows the cost per check: about 9% more checks per second and a few
+milliseconds less each. With 4 processes, how connections happen to spread over them moves
+the results more than the change does, so its lower percentiles there are weak evidence, its
+throughput is no better, and the higher engine error count is not explained.
+
+Two more full runs of the new build, both written to the block above:
+
+| Run | p50 | p99 | Engine errors | p99 alone |
+|---|---|---|---|---|
+| Machine short of memory, Jaeger holding 1.2 GB of traces | 104.3 | 580.9 | 20 | 356.1 |
+| After restarting Jaeger (the block above) | 78.5 | 590.2 | 101 | 49.0 |
+
+Experiments from before either change, to find where the time goes:
 
 | Experiment | Checks | p50 | p95 | p99 | Checks/s | Engine errors | p99 alone |
 |---|---|---|---|---|---|---|---|
-| Before the fix, 1 process, tracing on | 1500 | 219.2 | 292.8 | 340.8 | 45 | 3 | 99.3 |
-| Before the fix, 1 process, tracing off | 1500 | 181.0 | 233.2 | 258.8 | 54 | 1 | 47.5 |
+| 1 process, tracing on | 1500 | 219.2 | 292.8 | 340.8 | 45 | 3 | 99.3 |
+| 1 process, tracing off | 1500 | 181.0 | 233.2 | 258.8 | 54 | 1 | 47.5 |
 | 4 processes, relay and workers stopped | 5000 | 46.8 | 252.5 | 376.3 | 100 | 5 | 50.7 |
 
 Cause:
 
 - With one API process, it used about 94% of one CPU core under load (`docker stats`), so
-  checks queued behind each other. One check at a time takes about 27 ms at the median.
+  checks queued behind each other. One check at a time takes about 25 ms at the median.
 - A `cProfile` of the API showed no single hot spot: the time is spread over SQLAlchemy,
-  asyncpg, asyncio and OpenTelemetry. Each check makes three database transactions (two to
+  asyncpg, asyncio and OpenTelemetry. Each check makes two database transactions (one to
   authenticate, one to record), a Redis write that is synced to disk, and one OPA call.
 - With 4 processes the machine is the limit: the API used 2.5 cores, Postgres 0.9, the event
   workers 0.8, and 6 to 17 tasks were runnable on 8 logical CPUs.
 - Why p95 stays near 300 ms with 4 processes is not established.
 
 Engine errors are checks where OPA did not answer within 100 ms under load. They failed
-closed, so up to 0.5% of checks were blocked for that reason alone.
+closed, so those checks were blocked for that reason alone: usually under 0.5%, and 2% in
+the worst run.

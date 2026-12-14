@@ -70,10 +70,10 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 
 ## Open after 2c
 - Guard p99 is far over the 50 ms target at concurrency 10 and around it one check at a time
-  (`docs/EVALS.md`). Not tried, each with a trade-off: one auth transaction instead of two,
-  dropping `pool_pre_ping`, lower trace sampling, caching API keys and secrets.
+  (`docs/EVALS.md`). Not tried, each with a trade-off: dropping `pool_pre_ping`, lower trace
+  sampling, caching API keys and secrets.
 - Under that load some checks hit `OPA_TIMEOUT_SECONDS` (100 ms) and, failing closed, block
-  normal content (0.1 to 0.5% measured).
+  normal content (usually under 0.5%, 2% in the worst run).
 - The first check after a start is slow (about 230 ms seen) and can pass the SDK's 0.5 s
   timeout on a busy machine; seen once.
 - The API's database role can change guard settings, as the CLI shares it.
