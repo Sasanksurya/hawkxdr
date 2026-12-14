@@ -27,7 +27,8 @@ services:
 
   redis:
     image: redis:7
-    command: ["redis-server", "--appendonly", "yes"]
+    # noeviction: an evicted nonce could be replayed.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
     healthcheck:
@@ -48,11 +49,29 @@ services:
       postgres:
         condition: service_healthy
 
+  # Keeps events partitions ahead. Kubernetes uses a CronJob instead (stage 9).
+  maintenance:
+    <<: *app-image
+    command: ["hawkxdr-admin", "ensure-partitions", "--interval-seconds", "86400"]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://hawkxdr_owner:${HAWKXDR_OWNER_PASSWORD:?set HAWKXDR_OWNER_PASSWORD}@postgres:5432/hawkxdr
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   api:
     <<: *app-image
     environment:
       DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
       REDIS_URL: redis://redis:6379/0
+      HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
+      HAWKXDR_MASTER_KEY_VERSION: ${HAWKXDR_MASTER_KEY_VERSION:-1}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "127.0.0.1:8000:8000"

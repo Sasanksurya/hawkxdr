@@ -1,18 +1,28 @@
 """Admin command line: ``hawkxdr-admin``. Connects as the runtime role."""
 
 import asyncio
+import contextlib
+import signal
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
+import structlog
 import typer
 from pydantic import ValidationError
 
+from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
+from hawkxdr.core.db.partitions import MONTHS_AHEAD, ensure_events_partitions
 from hawkxdr.core.logging import configure_logging
-from hawkxdr.core.settings import DatabaseSettings
-from hawkxdr.tenants import service
+from hawkxdr.core.settings import (
+    CryptoSettings,
+    DatabaseSettings,
+    LoggingSettings,
+    MigrationSettings,
+)
+from hawkxdr.tenants import service, signing
 
 app = typer.Typer(
     help="HawkXDR tenant administration.",
@@ -24,16 +34,32 @@ app = typer.Typer(
 OrgId = Annotated[UUID, typer.Option("--org-id", help="Organization ID.")]
 AppId = Annotated[UUID, typer.Option("--app-id", help="Application ID.")]
 KeyId = Annotated[UUID, typer.Option("--key-id", help="API key ID.")]
+SecretId = Annotated[str, typer.Option("--key-id", help="Signing key ID (hsk_...).")]
+
+# A failed maintenance run is retried this soon instead of after the full interval.
+RETRY_SECONDS = 60
+
+log = structlog.get_logger(__name__)
 
 
-def _run[T](operation: Callable[[SessionFactory], Awaitable[T]]) -> T:
-    """Run one operation with its own engine, mapping refusals to exit code 1."""
+def _settings[S](settings_type: type[S]) -> S:
+    """Load settings, naming missing or invalid variables without their values."""
     try:
-        settings = DatabaseSettings()
+        return settings_type()
     except ValidationError as error:
         missing = ", ".join(str(item["loc"][0]).upper() for item in error.errors())
         typer.echo(f"error: missing or invalid environment variables: {missing}", err=True)
         raise typer.Exit(code=2) from None
+
+
+def _secret_box() -> SecretBox:
+    settings = _settings(CryptoSettings)
+    return SecretBox(settings.master_key, settings.hawkxdr_master_key_version)
+
+
+def _run[T](operation: Callable[[SessionFactory], Awaitable[T]]) -> T:
+    """Run one operation with its own engine, mapping refusals to exit code 1."""
+    settings = _settings(DatabaseSettings)
     configure_logging(settings.log_level)
 
     async def execute() -> T:
@@ -97,3 +123,66 @@ def rotate_api_key(org_id: OrgId, key_id: KeyId) -> None:
     """Issue a replacement key. The old one works until you revoke it."""
     _print_key(_run(lambda f: service.rotate_api_key(f, org_id, key_id)))
     typer.echo(f"The old key is still valid. Revoke it with --key-id {key_id}.", err=True)
+
+
+def _print_secret(issued: signing.IssuedSecret) -> None:
+    typer.echo(f"key_id: {issued.key_id}")
+    typer.echo(f"signing_secret: {issued.raw}")
+    typer.echo("Store this secret now. It cannot be shown again.", err=True)
+
+
+@app.command()
+def issue_signing_secret(org_id: OrgId, app_id: AppId) -> None:
+    """Issue a request-signing secret and print it once."""
+    box = _secret_box()
+    _print_secret(_run(lambda f: signing.issue_signing_secret(f, box, org_id, app_id)))
+
+
+@app.command()
+def rotate_signing_secret(org_id: OrgId, key_id: SecretId) -> None:
+    """Issue a replacement secret. The old one works until you revoke it."""
+    box = _secret_box()
+    _print_secret(_run(lambda f: signing.rotate_signing_secret(f, box, org_id, key_id)))
+    typer.echo(f"The old secret is still valid. Revoke it with --key-id {key_id}.", err=True)
+
+
+@app.command()
+def revoke_signing_secret(org_id: OrgId, key_id: SecretId) -> None:
+    """Revoke a signing secret immediately."""
+    _run(lambda f: signing.revoke_signing_secret(f, org_id, key_id))
+    typer.echo(f"revoked: {key_id}")
+
+
+async def _maintain(owner_url: str, months_ahead: int, interval: int) -> None:
+    """Ensure partitions now and every ``interval`` seconds until signalled."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(signum, stop.set)
+    while not stop.is_set():
+        delay = interval
+        try:
+            await ensure_events_partitions(owner_url, months_ahead)
+            log.info("events_partitions_ensured", months_ahead=months_ahead)
+        except Exception:
+            log.exception("events_partitions_failed")
+            delay = min(interval, RETRY_SECONDS)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), delay)
+
+
+@app.command()
+def ensure_partitions(
+    months_ahead: Annotated[int, typer.Option(min=0, max=24)] = MONTHS_AHEAD,
+    interval_seconds: Annotated[
+        int | None, typer.Option(min=1, help="Keep running and repeat. Default: run once.")
+    ] = None,
+) -> None:
+    """Create upcoming events partitions, connecting as the schema owner."""
+    url = _settings(MigrationSettings).migration_database_url.get_secret_value()
+    configure_logging(_settings(LoggingSettings).log_level)
+    if interval_seconds is None:
+        asyncio.run(ensure_events_partitions(url, months_ahead))
+        typer.echo(f"partitions ensured: current month + {months_ahead}")
+    else:
+        asyncio.run(_maintain(url, months_ahead, interval_seconds))

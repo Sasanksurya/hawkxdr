@@ -7,6 +7,7 @@ license = "Apache-2.0"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "cryptography>=51.0.1",
     "fastapi>=0.168.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
@@ -30,7 +31,7 @@ packages = ["src/hawkxdr"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "../sdk/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S", "ASYNC", "SIM", "PT", "RUF", "D"]
@@ -47,11 +48,14 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "migrations"]
+files = ["src", "tests", "migrations", "../sdk/src", "../examples"]
+mypy_path = "src:../sdk/src"
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The SDK is imported from source; the server itself never depends on it.
+pythonpath = [".", "../sdk/src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--strict-markers", "--strict-config"]

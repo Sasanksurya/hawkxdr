@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import Base, Organization
 from hawkxdr.core.db.session import tenant_session
-from tests.conftest import Postgres, Tenant, alembic
+from tests.conftest import Postgres, Tenant, alembic, scratch_database
 
 
 @pytest.fixture
@@ -100,19 +100,7 @@ async def test_models_match_migrations(owner: AsyncEngine) -> None:
 
 
 async def test_downgrade_and_upgrade_round_trip(postgres: Postgres) -> None:
-    database = f"roundtrip_{uuid4().hex}"
-    admin = create_async_engine(postgres.superuser_url, isolation_level="AUTOCOMMIT")
-    try:
-        async with admin.connect() as connection:
-            await connection.execute(text(f"CREATE DATABASE {database} OWNER hawkxdr_owner"))
-        superuser = create_async_engine(
-            postgres.url("postgres", postgres.superuser_password, database)
-        )
-        async with superuser.begin() as connection:
-            await connection.execute(text("ALTER SCHEMA public OWNER TO hawkxdr_owner"))
-        await superuser.dispose()
+    async with scratch_database(postgres) as database:
         url = postgres.url("hawkxdr_owner", postgres.owner_password, database)
         for command in (("upgrade", "head"), ("downgrade", "base"), ("upgrade", "head")):
             alembic(url, *command)
-    finally:
-        await admin.dispose()

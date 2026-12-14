@@ -2,8 +2,9 @@
 
 ## Stage 1 Foundation
 - [x] 1a foundation + multi-tenant data
-- [ ] 1b signed intake + event bus + workers + DLQ
-- [ ] 1c OpenTelemetry + gate check
+- [x] 1b signed intake (signing secrets, `POST /v1/events`, partition maintenance, minimal SDK)
+- [ ] 1c event bus + outbox relay + workers + DLQ
+- [ ] 1d OpenTelemetry + gate check
 
 ## Stages 2–10
 - [ ] 2 Inline guard + detection
@@ -18,11 +19,13 @@
 
 Post-release: integrations, README, hosted deploy, demo, interview prep
 
-## Open after 1a
-- Events partitions exist for the current month and three ahead, topped up only when
-  migrations run. Schedule `ensure_events_partitions` (1b workers or 9); without it,
-  inserts fail once the months run out.
-- 1b: decide how the outbox relay reads across tenants under RLS.
-- 1b: intake must insert into `event_keys` in the same transaction as `events`.
+## Open after 1b
+- 1c: decide how the outbox relay reads across tenants under RLS. Until it exists,
+  `outbox` only grows.
+- Intake has no rate limit; unauthenticated requests with a well-formed key reach Postgres.
+- Master-key rotation: the version is stored, but the server holds one key at a time.
+  Rotating needs a keyring of old keys and a re-encrypt command.
+- The `maintenance` service holds owner credentials; replace with a CronJob (9).
+- A proxy that rewrites the URL path breaks signatures (9/10).
 - 6: `hawkxdr_app` can update and delete events; decide what must be append-only for audit.
 - CI workflow has not run yet (nothing pushed).

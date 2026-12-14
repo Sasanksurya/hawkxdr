@@ -7,7 +7,8 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from hawkxdr.core.db.engine import create_engine
+from hawkxdr.core.crypto import SecretBox
+from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.settings import ApiSettings
 
 
@@ -18,14 +19,19 @@ class Resources:
     settings: ApiSettings
     engine: AsyncEngine
     redis: Redis
+    sessions: SessionFactory
+    secret_box: SecretBox
 
     @classmethod
     def create(cls, settings: ApiSettings) -> "Resources":
         """Build the pools. Connections are opened lazily on first use."""
+        engine = create_engine(settings)
         return cls(
             settings=settings,
-            engine=create_engine(settings),
+            engine=engine,
             redis=Redis.from_url(str(settings.redis_url)),
+            sessions=create_session_factory(engine),
+            secret_box=SecretBox(settings.master_key, settings.hawkxdr_master_key_version),
         )
 
     async def close(self) -> None:
