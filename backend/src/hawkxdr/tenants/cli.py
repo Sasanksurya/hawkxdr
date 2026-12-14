@@ -29,7 +29,8 @@ from hawkxdr.core.settings import (
     MigrationSettings,
 )
 from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
-from hawkxdr.tenants import service, signing
+from hawkxdr.guard.base import Enforcement, FailMode, TenantGuardSettings
+from hawkxdr.tenants import guard_settings, service, signing
 
 app = typer.Typer(
     help="HawkXDR tenant administration.",
@@ -158,6 +159,53 @@ def revoke_signing_secret(org_id: OrgId, key_id: SecretId) -> None:
     """Revoke a signing secret immediately."""
     _run(lambda f: signing.revoke_signing_secret(f, org_id, key_id))
     typer.echo(f"revoked: {key_id}")
+
+
+def _print_guard_settings(current: TenantGuardSettings) -> None:
+    typer.echo(f"enforcement: {current.enforcement}")
+    typer.echo(f"fail_mode: {current.fail_mode}")
+    typer.echo(f"dry_run: {str(current.dry_run).lower()}")
+    typer.echo(f"kill_switch: {str(current.kill_switch).lower()}")
+
+
+@app.command()
+def guard_settings_show(org_id: OrgId) -> None:
+    """Show an organization's guard settings."""
+    _print_guard_settings(_run(lambda f: guard_settings.show(f, org_id)))
+
+
+@app.command()
+def guard_settings_set(
+    org_id: OrgId,
+    actor: Annotated[str, typer.Option("--actor", help="Who is making the change.")],
+    enforcement: Annotated[
+        Enforcement | None, typer.Option(help="alert_only turns blocks into alerts.")
+    ] = None,
+    fail_mode: Annotated[
+        FailMode | None, typer.Option(help="The answer when the policy engine cannot decide.")
+    ] = None,
+    dry_run: Annotated[
+        bool | None,
+        typer.Option("--dry-run/--no-dry-run", help="Record decisions, always answer allow."),
+    ] = None,
+    kill_switch: Annotated[
+        bool | None,
+        typer.Option("--kill-switch/--no-kill-switch", help="Skip every rule and allow."),
+    ] = None,
+) -> None:
+    """Change an organization's guard settings. Options left out keep their value."""
+    current = _run(
+        lambda f: guard_settings.change(
+            f,
+            org_id,
+            actor,
+            enforcement=enforcement,
+            fail_mode=fail_mode,
+            dry_run=dry_run,
+            kill_switch=kill_switch,
+        )
+    )
+    _print_guard_settings(current)
 
 
 def _run_bus[T](operation: Callable[[EventBus], Awaitable[T]]) -> T:

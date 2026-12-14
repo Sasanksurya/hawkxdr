@@ -127,3 +127,45 @@ async def test_downgrade_and_upgrade_round_trip(postgres: Postgres) -> None:
         url = postgres.url("hawkxdr_owner", postgres.owner_password, database)
         for command in (("upgrade", "head"), ("downgrade", "base"), ("upgrade", "head")):
             alembic(url, *command)
+
+
+async def test_upgrade_backfills_existing_decisions(postgres: Postgres) -> None:
+    """Rows written before 0006 get their action as the decided one, despite forced RLS."""
+    async with scratch_database(postgres) as database:
+        url = postgres.url("hawkxdr_owner", postgres.owner_password, database)
+        alembic(url, "upgrade", "0005")
+        superuser = create_async_engine(
+            postgres.url("postgres", postgres.superuser_password, database)
+        )
+        try:
+            org_id, app_id = uuid4(), uuid4()
+            ids = {"org": org_id, "app": app_id}
+            async with superuser.begin() as connection:
+                for statement in (
+                    "INSERT INTO organizations (id, name) VALUES (:org, 'o')",
+                    "INSERT INTO applications (id, org_id, name) VALUES (:app, :org, 'a')",
+                    "INSERT INTO guard_decisions (org_id, app_id, stage, action, engine_error, "
+                    "matches, content_sha256, content_length) "
+                    "VALUES (:org, :app, 'input', 'block', false, '[]', 'h', 1)",
+                ):
+                    await connection.execute(text(statement), ids)
+            alembic(url, "upgrade", "head")
+            async with superuser.connect() as connection:
+                row = (
+                    await connection.execute(
+                        text(
+                            "SELECT action, decided_action, enforcement, dry_run, bypassed "
+                            "FROM guard_decisions"
+                        )
+                    )
+                ).one()
+                forced = await connection.scalar(
+                    text(
+                        "SELECT relforcerowsecurity FROM pg_class "
+                        "WHERE oid = 'public.guard_decisions'::regclass"
+                    )
+                )
+        finally:
+            await superuser.dispose()
+    assert tuple(row) == ("block", "block", "block", False, False)
+    assert forced

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import ApiKey, Application, Organization
 from hawkxdr.core.db.session import tenant_session
-from hawkxdr.tenants.keys import generate_api_key, hash_api_key, parse_api_key
+from hawkxdr.tenants.keys import ParsedKey, generate_api_key, hash_api_key, parse_api_key
 
 # Limits how often a busy key rewrites its row.
 LAST_USED_RESOLUTION = timedelta(minutes=1)
@@ -158,34 +158,42 @@ async def revoke_api_key(factory: SessionFactory, org_id: UUID, key_id: UUID) ->
             raise TenantError("API key not found")
 
 
-async def verify_api_key(factory: SessionFactory, raw: str) -> VerifiedKey | None:
+async def find_api_key(session: AsyncSession, parsed: ParsedKey, raw: str) -> VerifiedKey | None:
     """Return the key's identity, or ``None`` if unknown, revoked or expired.
 
-    Database errors propagate, so a check that cannot run never accepts a key.
+    ``session`` must be restricted to ``parsed.org_id``. Database errors propagate,
+    so a check that cannot run never accepts a key.
     """
-    parsed = parse_api_key(raw)
-    if parsed is None:
-        return None
     presented = hash_api_key(raw)
-    async with tenant_session(factory, parsed.org_id) as session:
-        candidates = await session.scalars(
-            select(ApiKey).where(
-                ApiKey.key_prefix == parsed.prefix,
-                ApiKey.revoked_at.is_(None),
-                or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
-            )
+    stale = or_(
+        ApiKey.last_used_at.is_(None),
+        ApiKey.last_used_at < func.now() - LAST_USED_RESOLUTION,
+    )
+    candidates = await session.execute(
+        select(ApiKey, stale).where(
+            ApiKey.key_prefix == parsed.prefix,
+            ApiKey.revoked_at.is_(None),
+            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
         )
-        for key in candidates:
-            if not hmac.compare_digest(key.key_hash, presented):
-                continue
-            stale = or_(
-                ApiKey.last_used_at.is_(None),
-                ApiKey.last_used_at < func.now() - LAST_USED_RESOLUTION,
-            )
+    )
+    for key, is_stale in candidates:
+        if not hmac.compare_digest(key.key_hash, presented):
+            continue
+        # Not on every request: that costs a round trip to change nothing.
+        if is_stale:
             await session.execute(
                 update(ApiKey).where(ApiKey.id == key.id, stale).values(last_used_at=func.now())
             )
-            return VerifiedKey(
-                key_id=key.id, org_id=key.org_id, app_id=key.app_id, scopes=tuple(key.scopes)
-            )
+        return VerifiedKey(
+            key_id=key.id, org_id=key.org_id, app_id=key.app_id, scopes=tuple(key.scopes)
+        )
     return None
+
+
+async def verify_api_key(factory: SessionFactory, raw: str) -> VerifiedKey | None:
+    """Look up a presented key in a transaction of its own. See ``find_api_key``."""
+    parsed = parse_api_key(raw)
+    if parsed is None:
+        return None
+    async with tenant_session(factory, parsed.org_id) as session:
+        return await find_api_key(session, parsed, raw)

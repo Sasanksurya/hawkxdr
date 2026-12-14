@@ -27,7 +27,8 @@ from hawkxdr.core.db.models import GuardDecisionRecord, OutboxMessage
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings
 from hawkxdr.event_bus import Envelope
-from hawkxdr.tenants import service
+from hawkxdr.guard.base import FailMode
+from hawkxdr.tenants import guard_settings, service
 from hawkxdr.workers import HandlerRegistry
 from hawkxdr.workers.processing import PermanentError, process
 from hawkxdr_sdk import Signer
@@ -120,6 +121,8 @@ async def test_normal_content_is_allowed_and_recorded(
         "action": "allow",
         "matches": [],
         "engine_error": False,
+        "bypassed": False,
+        "would_have_action": None,
     }
     row = await record(factory, tenant, result["decision_id"])
     assert (row.app_id, row.stage, row.action) == (tenant.app_id, "input", "allow")
@@ -329,7 +332,8 @@ async def test_unusable_answer_blocks(
 async def test_fail_open_allows_and_says_so(
     api_settings: ApiSettings, factory: SessionFactory, tenant: Tenant
 ) -> None:
-    settings = with_settings(api_settings, opa_url="http://127.0.0.1:1", guard_fail_mode="open")
+    await guard_settings.change(factory, tenant.org_id, "test", fail_mode=FailMode.OPEN)
+    settings = with_settings(api_settings, opa_url="http://127.0.0.1:1")
     result = await check(settings, tenant)
     assert (result["action"], result["engine_error"]) == ("allow", True)
     assert (await record(factory, tenant, result["decision_id"])).engine_error

@@ -207,6 +207,13 @@ class GuardDecisionRecord(Base):
     app_id: Mapped[UUID]
     stage: Mapped[str] = mapped_column(String(16))
     action: Mapped[str] = mapped_column(String(16))
+    """What the caller was told."""
+    decided_action: Mapped[str] = mapped_column(String(16))
+    """What the policy or the fail mode decided, before the tenant's modes."""
+    enforcement: Mapped[str] = mapped_column(String(16), server_default=text("'block'"))
+    dry_run: Mapped[bool] = mapped_column(server_default=text("false"))
+    bypassed: Mapped[bool] = mapped_column(server_default=text("false"))
+    """The kill switch was on, and no rule ran."""
     engine_error: Mapped[bool]
     matches: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     content_sha256: Mapped[str] = mapped_column(String(64))
@@ -215,3 +222,28 @@ class GuardDecisionRecord(Base):
     tool_name: Mapped[str | None] = mapped_column(String(200))
     session_id: Mapped[str | None] = mapped_column(String(200))
     actor_id: Mapped[str | None] = mapped_column(String(200))
+
+
+class TenantGuardSettingsRecord(Timestamps, Base):
+    """One organization's guard modes. No row means the defaults."""
+
+    __tablename__ = "tenant_guard_settings"
+
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    enforcement: Mapped[str] = mapped_column(String(16), server_default=text("'block'"))
+    fail_mode: Mapped[str] = mapped_column(String(8), server_default=text("'closed'"))
+    dry_run: Mapped[bool] = mapped_column(server_default=text("false"))
+    kill_switch: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class GuardSettingsChange(UuidPrimaryKey, Timestamps, Base):
+    """One change to an organization's guard settings. The runtime role cannot edit it."""
+
+    __tablename__ = "guard_settings_changes"
+    __table_args__ = (Index(None, "org_id", "created_at"),)
+
+    org_id: Mapped[UUID] = _org_fk()
+    actor: Mapped[str] = mapped_column(String(200))
+    """Who made the change, as they named themselves."""
+    changes: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """``{field: {"from": old, "to": new}}``."""

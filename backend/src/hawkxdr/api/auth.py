@@ -84,18 +84,18 @@ async def authenticate(
     nonce = _header(request, NONCE_HEADER)
     signature = _header(request, SIGNATURE_HEADER)
 
-    identity = await service.verify_api_key(resources.sessions, api_key)
-    if identity is None:
+    # One transaction reads both. The checks below still run in the documented order.
+    credentials = await signing.load_credentials(resources.sessions, api_key, key_id)
+    if credentials is None:
         raise Rejected("API key unknown, revoked or expired")
+    identity = credentials.identity
     if scope not in identity.scopes:
         raise Rejected(f"API key lacks scope {scope}")
     tolerance = resources.settings.signature_tolerance_seconds
     _require_fresh(timestamp, tolerance)
-    secret = await signing.load_signing_secret(
-        resources.sessions, resources.secret_box, identity.org_id, identity.app_id, key_id
-    )
-    if secret is None:
+    if credentials.signing_secret is None:
         raise Rejected("signing key not active for this application")
+    secret = signing.open_secret(resources.secret_box, credentials.signing_secret)
     expected = expected_signature(
         secret,
         method=request.method,

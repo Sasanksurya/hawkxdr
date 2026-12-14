@@ -1,4 +1,4 @@
-"""A small async client for event intake."""
+"""A small async client for event intake and guard checks."""
 
 import json
 from collections.abc import Sequence
@@ -8,7 +8,9 @@ from typing import Any, Literal, NotRequired, Self, TypedDict
 
 import httpx
 
+from hawkxdr_sdk.guard import DEFAULT_TIMEOUT_SECONDS, ClientFailMode, GuardClient
 from hawkxdr_sdk.signer import Signer
+from hawkxdr_sdk.transport import HawkXDRError, SignedTransport
 
 EVENTS_PATH = "/v1/events"
 
@@ -39,17 +41,11 @@ class EventResult:
     status: Literal["accepted", "duplicate"]
 
 
-class HawkXDRError(Exception):
-    """The server did not accept the batch."""
-
-    def __init__(self, status_code: int, body: str) -> None:
-        """Keep the status so callers can decide whether to retry."""
-        super().__init__(f"HawkXDR returned {status_code}: {body}")
-        self.status_code = status_code
-
-
 class HawkXDRClient:
-    """Send signed batches to one HawkXDR server. Use as an async context manager."""
+    """Talk to one HawkXDR server. Use as an async context manager.
+
+    ``guard`` checks content; ``send_events`` sends events.
+    """
 
     def __init__(
         self,
@@ -57,22 +53,27 @@ class HawkXDRClient:
         signer: Signer,
         *,
         timeout_seconds: float = 10.0,
+        guard_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        guard_fail_mode: ClientFailMode = "closed",
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        """Connect lazily to ``base_url``."""
-        self._signer = signer
+        """Connect lazily to ``base_url``.
+
+        ``guard_fail_mode`` is what a guard check answers when the server cannot be
+        asked: ``closed`` blocks, ``open`` allows.
+        """
         self._http = httpx.AsyncClient(
             base_url=base_url, timeout=timeout_seconds, transport=transport
+        )
+        self._transport = SignedTransport(self._http, signer)
+        self.guard = GuardClient(
+            self._transport, timeout_seconds=guard_timeout_seconds, fail_mode=guard_fail_mode
         )
 
     async def send_events(self, events: Sequence[Event]) -> list[EventResult]:
         """Send one batch. Retrying is safe: stored events come back as duplicates."""
         body = json.dumps({"events": list(events)}, separators=(",", ":")).encode()
-        request = self._http.build_request(
-            "POST", EVENTS_PATH, content=body, headers={"Content-Type": "application/json"}
-        )
-        request.headers.update(self._signer.headers(request.method, request.url.path, body))
-        response = await self._http.send(request)
+        response = await self._transport.post(EVENTS_PATH, body)
         if response.status_code != httpx.codes.ACCEPTED:
             raise HawkXDRError(response.status_code, response.text)
         return [EventResult(**result) for result in response.json()["results"]]

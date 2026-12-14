@@ -1,7 +1,7 @@
 """Tenant isolation, enforced by Postgres for the runtime role."""
 
 from collections.abc import AsyncIterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -16,6 +16,16 @@ from tests.conftest import Postgres, Tenant
 
 # Derived from the models, so a new table is covered (or fails) automatically.
 TABLES = sorted(Base.metadata.tables)
+# What the runtime role may not do at all, so that history cannot be rewritten or
+# settings removed without a record of it.
+NO_UPDATE = {"guard_settings_changes"}
+NO_DELETE = {"guard_settings_changes", "tenant_guard_settings"}
+
+
+async def assert_refused(factory: SessionFactory, org_id: UUID, statement: str) -> None:
+    with pytest.raises(DBAPIError, match="permission denied"):
+        async with tenant_session(factory, org_id) as session:
+            await session.execute(text(statement))
 
 
 def org_column(table: str) -> str:
@@ -38,11 +48,16 @@ async def test_cannot_update_or_delete_other_tenant(
     where = f"WHERE {org_column(table)} = :org"
     victim = {"org": other_tenant.org_id}
     async with tenant_session(factory, tenant.org_id) as session:
-        for statement in (
-            f"UPDATE {table} SET updated_at = now() {where} RETURNING 1",
-            f"DELETE FROM {table} {where} RETURNING 1",
-        ):
-            assert (await session.execute(text(statement), victim)).all() == []
+        if table not in NO_UPDATE:
+            update = f"UPDATE {table} SET updated_at = now() {where} RETURNING 1"
+            assert (await session.execute(text(update), victim)).all() == []
+        if table not in NO_DELETE:
+            delete = f"DELETE FROM {table} {where} RETURNING 1"
+            assert (await session.execute(text(delete), victim)).all() == []
+    if table in NO_UPDATE:
+        await assert_refused(factory, tenant.org_id, f"UPDATE {table} SET org_id = org_id")
+    if table in NO_DELETE:
+        await assert_refused(factory, tenant.org_id, f"DELETE FROM {table}")
     async with tenant_session(factory, other_tenant.org_id) as session:
         assert await session.scalar(text(f"SELECT count(*) FROM {table}")) >= 1
 
@@ -51,7 +66,8 @@ async def test_cannot_update_or_delete_other_tenant(
 async def test_cannot_move_own_rows_to_other_tenant(
     factory: SessionFactory, tenant: Tenant, other_tenant: Tenant, table: str
 ) -> None:
-    with pytest.raises(DBAPIError, match="row-level security"):
+    refusal = "permission denied" if table in NO_UPDATE else "row-level security"
+    with pytest.raises(DBAPIError, match=refusal):
         async with tenant_session(factory, tenant.org_id) as session:
             await session.execute(
                 text(f"UPDATE {table} SET {org_column(table)} = :org"),
@@ -103,8 +119,9 @@ async def test_no_org_setting_means_no_rows(
         if value is not None:
             await session.execute(text("SELECT set_config('app.current_org_id', '', true)"))
         assert await session.scalar(text(f"SELECT count(*) FROM {table}")) == 0
-        deleted = await session.execute(text(f"DELETE FROM {table} RETURNING 1"))
-        assert deleted.all() == []
+        if table not in NO_DELETE:
+            deleted = await session.execute(text(f"DELETE FROM {table} RETURNING 1"))
+            assert deleted.all() == []
 
 
 async def test_setting_does_not_outlive_the_transaction(

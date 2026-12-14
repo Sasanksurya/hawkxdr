@@ -158,3 +158,20 @@ def test_cli_names_a_missing_master_key(
     )
     assert result.exit_code == 2
     assert "HAWKXDR_MASTER_KEY" in result.output
+
+
+async def test_credentials_are_read_under_the_api_keys_tenant(
+    factory: SessionFactory, box: SecretBox, tenant: Tenant, other_tenant: Tenant
+) -> None:
+    own = await signing.load_credentials(factory, tenant.key.raw, tenant.secret.key_id)
+    assert own is not None
+    assert own.signing_secret is not None
+    assert own.identity.app_id == tenant.app_id
+    assert signing.open_secret(box, own.signing_secret) == tenant.secret.raw
+
+    foreign = await signing.load_credentials(factory, tenant.key.raw, other_tenant.secret.key_id)
+    assert foreign is not None
+    assert foreign.signing_secret is None
+    last = "0" if tenant.key.raw[-1] != "0" else "1"
+    wrong = tenant.key.raw[:-1] + last
+    assert await signing.load_credentials(factory, wrong, tenant.secret.key_id) is None

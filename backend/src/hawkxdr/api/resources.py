@@ -14,9 +14,10 @@ from hawkxdr.core.db.outbox import unpublished_count
 from hawkxdr.core.settings import ApiSettings
 from hawkxdr.event_bus import EventBus, create_bus
 from hawkxdr.event_bus.backpressure import BacklogGate
-from hawkxdr.guard.base import StaticFailMode
 from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.guard.service import Guard
+from hawkxdr.guard.settings import CachedTenantSettings
+from hawkxdr.tenants import guard_settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +59,10 @@ class Resources:
             ),
             guard=Guard(
                 OpaPolicyEngine(str(settings.opa_url), settings.opa_timeout_seconds),
-                StaticFailMode(settings.guard_fail_mode),
+                CachedTenantSettings(
+                    lambda org_id: guard_settings.load(sessions, org_id),
+                    settings.guard_settings_cache_seconds,
+                ),
                 sessions,
                 settings.guard_max_content_bytes,
             ),

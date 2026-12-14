@@ -73,6 +73,33 @@ While Postgres or Redis is down, workers stop consuming and messages wait; an ou
 no attempts. Intake also answers 503 once `OUTBOX_INTAKE_LIMIT` events are waiting for the
 relay.
 
+## Inline guard
+
+```python
+async with HawkXDRClient(url, signer, guard_fail_mode="closed") as client:
+    result = await client.guard.check("input", text)
+    if not result.allowed:
+        ...  # do not pass the content on
+```
+
+The API key needs the `guard:check` scope (`examples/guard_check.py`). When the server cannot
+be asked, the result comes from `guard_fail_mode` and `client_failure` says why.
+
+Each organization has its own modes, changed with the CLI and applied within
+`GUARD_SETTINGS_CACHE_SECONDS` (5):
+
+```bash
+hawkxdr-admin guard-settings-show --org-id <org>
+hawkxdr-admin guard-settings-set --org-id <org> --actor <your name> --dry-run
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `--enforcement block\|alert_only` | `block` | `alert_only` answers `alert` instead of `block`, and stores both. |
+| `--fail-mode closed\|open` | `closed` | The answer when the policy engine fails or times out. |
+| `--dry-run` / `--no-dry-run` | off | Always answers `allow`, and says in `would_have_action` what it would have been. |
+| `--kill-switch` / `--no-kill-switch` | off | Runs no rule and answers `allow`; checks are still recorded, as bypassed. |
+
 ## Tracing
 
 The API, relay and workers export OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
@@ -86,12 +113,14 @@ event. The API returns its ID in `X-HawkXDR-Trace-Id`, and JSON logs carry `trac
 
 ```bash
 make up && make gate
+make bench-guard   # guard latency against the running stack, written to docs/EVALS.md
 ```
 
 `make gate` checks the running stack and prints PASS or FAIL per check, exiting non-zero on
 any failure: two healthy workers; a signed event accepted, stored and processed once, with a
 connected trace in Jaeger; tampered, replayed and expired requests refused with 401; one
-tenant unable to read another's rows; and a repeated `event_id` stored once. Each run leaves
+tenant unable to read another's rows; a repeated `event_id` stored once; and the guard
+allowing, blocking, failing closed and applying one tenant's dry run. Each run leaves
 two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace sampling.
 
 ## Develop

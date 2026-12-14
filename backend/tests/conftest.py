@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import typer.core
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.core.container import DockerContainer
@@ -31,7 +32,9 @@ from hawkxdr.core.db.models import (
     EventKey,
     EventProcessing,
     GuardDecisionRecord,
+    GuardSettingsChange,
     OutboxMessage,
+    TenantGuardSettingsRecord,
 )
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings, DatabaseSettings
@@ -98,6 +101,18 @@ def alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
     )
+
+
+@pytest.fixture(autouse=True)
+def plain_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make CLI output plain text of a fixed width, so it reads the same everywhere.
+
+    CI forces colour, and colour codes split words such as ``--actor``. Typer decides
+    that when it is imported, so Rich is switched off in Typer as well.
+    """
+    monkeypatch.setattr(typer.core, "HAS_RICH", False)
+    for name, value in (("NO_COLOR", "1"), ("TERM", "dumb"), ("COLUMNS", "200"), ("LINES", "50")):
+        monkeypatch.setenv(name, value)
 
 
 @pytest.fixture(scope="session")
@@ -269,12 +284,15 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 app_id=app_id,
                 stage="input",
                 action="allow",
+                decided_action="allow",
                 engine_error=False,
                 matches=[],
                 content_sha256="0" * 64,
                 content_length=0,
             )
         )
+        session.add(TenantGuardSettingsRecord(org_id=org_id))
+        session.add(GuardSettingsChange(org_id=org_id, actor="seed", changes={}))
     async with tenant_session(factory, org_id) as session:
         assert await session.get(ApiKey, key.key_id) is not None
     return Tenant(org_id=org_id, app_id=app_id, key=key, secret=secret)

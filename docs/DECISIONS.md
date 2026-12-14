@@ -128,3 +128,25 @@
 | PII is regex here; Presidio only for masking later | Presidio on the blocking path | Presidio loads NLP models and adds tens of milliseconds or more; stage 3 masks asynchronously. PII only alerts, and not at `input`. |
 | Tags live in `tags.rego`, attached by the entry point, with a list of allowed tags | Tags written in each rule; a rule looking up its own tags | One place to audit. A failed lookup inside a rule would silently switch the rule off. `baseline.invalid_stage` has no honest tag and is listed as untagged. |
 | ATLAS 2026.11 and OWASP LLM 2025 IDs | Older ATLAS IDs | `AML.T0056` and `AML.T0057` moved to `AML.T0085.003` and `AML.T0085.002`. |
+
+## Stage 2c
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| Guard modes are per organization, in `tenant_guard_settings`; no row means block and fail closed | Per application; columns on `organizations` | One place per tenant. Per-application overrides are left out until something needs them. |
+| `GUARD_FAIL_MODE` is removed | Keep it as the default for tenants without a setting | Two sources could disagree, and a global `open` would override the closed default. A leftover value is ignored, which fails closed. |
+| `alert_only` answers `alert` and keeps the block in `decided_action` | Overwrite the decision; a separate shadow table | Alerts stay comparable with what enforcement would have done. |
+| `alert_only` lets blocks through as alerts; `dry_run` answers `allow` to everything and says what it would have been | One mode | `alert_only` is for running live without blocking; `dry_run` is for trying the guard without acting on it at all. |
+| `alert_only` does not soften a block caused by an engine failure; `dry_run` does | Both soften it; neither does | Only `fail_mode` says what an unrun check answers. A dry run is an explicit request to never act. |
+| `fail_mode` applies only when the engine fails or times out | Also when settings or the database fail | Those leave nothing to record the decision with, so the answer stays 503. |
+| The kill switch is a recorded bypass: authenticated, stored with `bypassed`, published | Switch the endpoint off; skip recording | An emergency off switch must not also remove the audit trail. No rule runs, the content size rule included. |
+| Settings cached in each process for `GUARD_SETTINGS_CACHE_SECONDS` (5), one read per organization at a time; a failed reload is a 503 | Read on every check; Redis or `LISTEN/NOTIFY` invalidation; serve stale | No query on a cached check. A change takes up to the TTL, and for that long processes may answer differently. `NOTIFY` does not work behind PgBouncer in transaction mode. |
+| Settings change only through the CLI, with a self-declared `--actor`, a log line and a row in `guard_settings_changes` that the runtime role cannot update or delete | Log line only; wait for the hash chain (6) | A CLI log line is gone with the terminal. The console and verified identity come later (7). |
+| `decided_action` is backfilled with row-level security unforced for that one statement | Leave old rows empty | The owner is under forced RLS and would update nothing. It happens inside the migration's transaction. |
+| SDK client fail mode defaults to `closed`; the result says `client_failure` and a warning is logged | Raise; fail open | An unreachable guard must not let content through unnoticed, and an exception is easy to swallow. |
+| SDK raises on 4xx (not 408 or 429) instead of using the fail mode | Fail mode for every error | A bad key or request is a bug, and `open` would hide it and check nothing. |
+| SDK guard timeout 0.5 s, no retries | Share the 10 s event timeout; retry | A check blocks the user's request. A retry doubles the wait and writes a second decision. |
+| Compose runs 4 API processes (`API_WORKERS`, 1 outside Compose) | One process; more replicas | One process was at a full core under load while other cores had room. Each process has its own pools and settings cache, so overflow connections are lowered to 5. |
+| `last_used_at` is updated only when the key lookup finds it stale | An `UPDATE` on every request that changes nothing | Saves a round trip on every request. |
+| The benchmark is a Python script using the SDK, with span times from Jaeger | k6 or Locust | Nothing to install, and it exercises the real signing client. |
+| The API key and signing secret are read in one transaction, and checked afterwards in the same order as before | Two transactions; caching keys and secrets | About 9% more checks per second on one process, with no delay to revocation. A secret is now read, not yet decrypted, before the scope and timestamp checks. |
