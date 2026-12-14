@@ -1,0 +1,165 @@
+"""Shared fixtures: real Postgres and Redis containers, migrated once per session.
+
+Postgres is initialised with the same role script used by Docker Compose, so the
+tests exercise the real owner and runtime roles.
+"""
+
+import os
+import secrets
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+from testcontainers.core.container import DockerContainer
+from testcontainers.core.wait_strategies import LogMessageWaitStrategy
+
+from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
+from hawkxdr.core.db.models import ApiKey, Event, EventKey, OutboxMessage
+from hawkxdr.core.db.session import tenant_session
+from hawkxdr.core.settings import ApiSettings, DatabaseSettings
+from hawkxdr.tenants import service
+
+BACKEND = Path(__file__).resolve().parents[1]
+INIT_SCRIPT = BACKEND.parent / "deploy" / "postgres" / "init-roles.sh"
+DATABASE = "hawkxdr"
+
+
+@dataclass(frozen=True)
+class Postgres:
+    """Connection URLs for the three roles of one test server."""
+
+    host: str
+    port: int
+    superuser_password: str
+    owner_password: str
+    app_password: str
+
+    def url(self, role: str, password: str, database: str = DATABASE) -> str:
+        return f"postgresql+asyncpg://{role}:{password}@{self.host}:{self.port}/{database}"
+
+    @property
+    def app_url(self) -> str:
+        return self.url("hawkxdr_app", self.app_password)
+
+    @property
+    def owner_url(self) -> str:
+        return self.url("hawkxdr_owner", self.owner_password)
+
+    @property
+    def superuser_url(self) -> str:
+        return self.url("postgres", self.superuser_password)
+
+
+def alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run Alembic in a subprocess, exactly as deployment does."""
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=BACKEND,
+        env={**os.environ, "MIGRATION_DATABASE_URL": url},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.fixture(scope="session")
+def postgres() -> Iterator[Postgres]:
+    superuser, owner, app = (secrets.token_hex(16) for _ in range(3))
+    container = (
+        DockerContainer("postgres:16")
+        .with_env("POSTGRES_PASSWORD", superuser)
+        .with_env("POSTGRES_DB", DATABASE)
+        .with_env("HAWKXDR_OWNER_PASSWORD", owner)
+        .with_env("HAWKXDR_APP_PASSWORD", app)
+        .with_volume_mapping(str(INIT_SCRIPT), "/docker-entrypoint-initdb.d/init-roles.sh", "ro")
+        .with_exposed_ports(5432)
+        # The first "ready" message comes from the temporary server used during init.
+        .waiting_for(
+            LogMessageWaitStrategy("database system is ready to accept connections", times=2)
+        )
+    )
+    with container:
+        server = Postgres(
+            host=container.get_container_host_ip(),
+            port=int(container.get_exposed_port(5432)),
+            superuser_password=superuser,
+            owner_password=owner,
+            app_password=app,
+        )
+        alembic(server.owner_url, "upgrade", "head")
+        yield server
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    container = (
+        DockerContainer("redis:7")
+        .with_exposed_ports(6379)
+        .waiting_for(LogMessageWaitStrategy("Ready to accept connections"))
+    )
+    with container:
+        yield f"redis://{container.get_container_host_ip()}:{container.get_exposed_port(6379)}/0"
+
+
+@pytest.fixture
+def database_settings(postgres: Postgres) -> DatabaseSettings:
+    return DatabaseSettings(database_url=postgres.app_url)
+
+
+@pytest.fixture
+def api_settings(postgres: Postgres, redis_url: str) -> ApiSettings:
+    return ApiSettings(database_url=postgres.app_url, redis_url=redis_url)
+
+
+@pytest.fixture
+async def engine(database_settings: DatabaseSettings) -> AsyncIterator[AsyncEngine]:
+    """Runtime-role engine."""
+    engine = create_engine(database_settings)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+def factory(engine: AsyncEngine) -> SessionFactory:
+    return create_session_factory(engine)
+
+
+@dataclass(frozen=True)
+class Tenant:
+    """An organization with at least one row in every tenant table."""
+
+    org_id: UUID
+    app_id: UUID
+    key: service.IssuedKey
+
+
+async def make_tenant(factory: SessionFactory) -> Tenant:
+    org_id = await service.create_organization(factory, f"org-{uuid4().hex}")
+    app_id = await service.create_application(factory, org_id, "app")
+    key = await service.issue_api_key(
+        factory, org_id, app_id, "seed", ["events:write"], timedelta(days=30)
+    )
+    async with tenant_session(factory, org_id) as session:
+        event_id = uuid4().hex
+        session.add(Event(org_id=org_id, app_id=app_id, event_id=event_id, type="t", payload={}))
+        session.add(EventKey(org_id=org_id, app_id=app_id, event_id=event_id))
+        session.add(OutboxMessage(org_id=org_id, topic="t", payload={}))
+    async with tenant_session(factory, org_id) as session:
+        assert await session.get(ApiKey, key.key_id) is not None
+    return Tenant(org_id=org_id, app_id=app_id, key=key)
+
+
+@pytest.fixture
+async def tenant(factory: SessionFactory) -> Tenant:
+    return await make_tenant(factory)
+
+
+@pytest.fixture
+async def other_tenant(factory: SessionFactory) -> Tenant:
+    return await make_tenant(factory)

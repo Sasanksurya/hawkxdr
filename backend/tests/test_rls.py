@@ -1,0 +1,181 @@
+"""Tenant isolation, enforced by Postgres for the runtime role."""
+
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
+from hawkxdr.core.db.models import Base, Event, EventKey
+from hawkxdr.core.db.session import tenant_session
+from hawkxdr.core.settings import DatabaseSettings
+from tests.conftest import Tenant
+
+# Derived from the models, so a new table is covered (or fails) automatically.
+TABLES = sorted(Base.metadata.tables)
+
+
+def org_column(table: str) -> str:
+    return "id" if table == "organizations" else "org_id"
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_select_sees_only_own_rows(
+    factory: SessionFactory, tenant: Tenant, other_tenant: Tenant, table: str
+) -> None:
+    async with tenant_session(factory, tenant.org_id) as session:
+        owners = await session.scalars(text(f"SELECT DISTINCT {org_column(table)} FROM {table}"))
+        assert list(owners) == [tenant.org_id]
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_cannot_update_or_delete_other_tenant(
+    factory: SessionFactory, tenant: Tenant, other_tenant: Tenant, table: str
+) -> None:
+    where = f"WHERE {org_column(table)} = :org"
+    victim = {"org": other_tenant.org_id}
+    async with tenant_session(factory, tenant.org_id) as session:
+        for statement in (
+            f"UPDATE {table} SET updated_at = now() {where} RETURNING 1",
+            f"DELETE FROM {table} {where} RETURNING 1",
+        ):
+            assert (await session.execute(text(statement), victim)).all() == []
+    async with tenant_session(factory, other_tenant.org_id) as session:
+        assert await session.scalar(text(f"SELECT count(*) FROM {table}")) >= 1
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_cannot_move_own_rows_to_other_tenant(
+    factory: SessionFactory, tenant: Tenant, other_tenant: Tenant, table: str
+) -> None:
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with tenant_session(factory, tenant.org_id) as session:
+            await session.execute(
+                text(f"UPDATE {table} SET {org_column(table)} = :org"),
+                {"org": other_tenant.org_id},
+            )
+
+
+async def test_cannot_insert_for_other_tenant(
+    factory: SessionFactory, tenant: Tenant, other_tenant: Tenant
+) -> None:
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with tenant_session(factory, tenant.org_id) as session:
+            session.add(
+                Event(
+                    org_id=other_tenant.org_id,
+                    app_id=other_tenant.app_id,
+                    event_id=uuid4().hex,
+                    type="t",
+                    payload={},
+                )
+            )
+
+
+async def test_cannot_reference_other_tenants_application(
+    factory: SessionFactory, tenant: Tenant, other_tenant: Tenant
+) -> None:
+    with pytest.raises(IntegrityError, match="fk_event_keys_org_id_app_id"):
+        async with tenant_session(factory, tenant.org_id) as session:
+            session.add(
+                EventKey(org_id=tenant.org_id, app_id=other_tenant.app_id, event_id=uuid4().hex)
+            )
+
+
+async def test_event_id_is_unique_per_application(factory: SessionFactory, tenant: Tenant) -> None:
+    key = {"org_id": tenant.org_id, "app_id": tenant.app_id, "event_id": "duplicate"}
+    async with tenant_session(factory, tenant.org_id) as session:
+        session.add(EventKey(**key))
+    with pytest.raises(IntegrityError, match="pk_event_keys"):
+        async with tenant_session(factory, tenant.org_id) as session:
+            session.add(EventKey(**key))
+
+
+@pytest.mark.parametrize("table", TABLES)
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+async def test_no_org_setting_means_no_rows(
+    factory: SessionFactory, tenant: Tenant, table: str, value: str | None
+) -> None:
+    async with factory() as session, session.begin():
+        if value is not None:
+            await session.execute(text("SELECT set_config('app.current_org_id', '', true)"))
+        assert await session.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+        deleted = await session.execute(text(f"DELETE FROM {table} RETURNING 1"))
+        assert deleted.all() == []
+
+
+async def test_setting_does_not_outlive_the_transaction(
+    database_settings: DatabaseSettings, tenant: Tenant
+) -> None:
+    single = create_engine(database_settings.model_copy(update={"db_pool_size": 1}))
+    factory = create_session_factory(single)
+    try:
+        async with tenant_session(factory, tenant.org_id) as session:
+            first = await session.scalar(text("SELECT pg_backend_pid()"))
+        async with factory() as session, session.begin():
+            assert await session.scalar(text("SELECT pg_backend_pid()")) == first
+            assert await session.scalar(text("SELECT count(*) FROM organizations")) == 0
+    finally:
+        await single.dispose()
+
+
+async def test_runtime_role_has_no_way_around_rls(engine: AsyncEngine) -> None:
+    async with engine.connect() as connection:
+        role = (
+            await connection.execute(
+                text(
+                    "SELECT current_user, rolsuper, rolbypassrls, rolcreaterole, "
+                    "pg_has_role(current_user, 'hawkxdr_owner', 'MEMBER') "
+                    "FROM pg_roles WHERE rolname = current_user"
+                )
+            )
+        ).one()
+        assert tuple(role) == ("hawkxdr_app", False, False, False, False)
+        owned = await connection.scalar(
+            text(
+                "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner "
+                "WHERE r.rolname = current_user"
+            )
+        )
+        assert owned == 0
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "ALTER TABLE events DISABLE ROW LEVEL SECURITY",
+        "DROP POLICY tenant_isolation ON events",
+        "ALTER ROLE hawkxdr_app BYPASSRLS",
+        "SET ROLE hawkxdr_owner",
+        "CREATE TABLE public.intruder (id int)",
+        "TRUNCATE events",
+        "SELECT public.ensure_events_partitions(1)",
+    ],
+)
+async def test_runtime_role_cannot_change_security(engine: AsyncEngine, statement: str) -> None:
+    async with engine.connect() as connection:
+        with pytest.raises(DBAPIError, match=r"(?i)permission|must be|denied"):
+            await connection.execute(text(statement))
+
+
+async def test_row_security_off_is_refused(factory: SessionFactory, tenant: Tenant) -> None:
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with tenant_session(factory, tenant.org_id) as session:
+            await session.execute(text("SET LOCAL row_security = off"))
+            await session.execute(text("SELECT * FROM events"))
+
+
+async def test_every_table_forces_rls(engine: AsyncEngine) -> None:
+    async with engine.connect() as connection:
+        rows = await connection.execute(
+            text(
+                "SELECT relname, relrowsecurity AND relforcerowsecurity, relispartition "
+                "FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+                "AND relkind IN ('r', 'p') AND relname <> 'alembic_version'"
+            )
+        )
+        tables = rows.all()
+    assert [name for name, forced, _ in tables if not forced] == []
+    assert sorted(name for name, _, partition in tables if not partition) == TABLES

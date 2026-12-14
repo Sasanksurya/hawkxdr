@@ -1,0 +1,71 @@
+# Local stack. Variables are listed in ../.env.example; copy it to deploy/.env.
+name: hawkxdr
+
+x-app-image: &app-image
+  image: hawkxdr-api:local
+  build:
+    context: ../backend
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: hawkxdr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      HAWKXDR_OWNER_PASSWORD: ${HAWKXDR_OWNER_PASSWORD:?set HAWKXDR_OWNER_PASSWORD}
+      HAWKXDR_APP_PASSWORD: ${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
+    healthcheck:
+      # TCP, so the temporary socket-only server used during init is not "healthy".
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "hawkxdr"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *app-image
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://hawkxdr_owner:${HAWKXDR_OWNER_PASSWORD:?set HAWKXDR_OWNER_PASSWORD}@postgres:5432/hawkxdr
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app-image
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

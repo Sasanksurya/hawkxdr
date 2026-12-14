@@ -1,7 +1,7 @@
 # HawkXDR — progress
 
 ## Stage 1 Foundation
-- [ ] 1a foundation + multi-tenant data
+- [x] 1a foundation + multi-tenant data
 - [ ] 1b signed intake + event bus + workers + DLQ
 - [ ] 1c OpenTelemetry + gate check
 
@@ -17,3 +17,12 @@
 - [ ] 10 Packaging + release
 
 Post-release: integrations, README, hosted deploy, demo, interview prep
+
+## Open after 1a
+- Events partitions exist for the current month and three ahead, topped up only when
+  migrations run. Schedule `ensure_events_partitions` (1b workers or 9); without it,
+  inserts fail once the months run out.
+- 1b: decide how the outbox relay reads across tenants under RLS.
+- 1b: intake must insert into `event_keys` in the same transaction as `events`.
+- 6: `hawkxdr_app` can update and delete events; decide what must be append-only for audit.
+- CI workflow has not run yet (nothing pushed).
