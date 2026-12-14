@@ -27,14 +27,13 @@ from hawkxdr.core.process import heartbeat, pause
 from hawkxdr.core.settings import RelaySettings
 from hawkxdr.event_bus.base import BusUnavailableError, EventBus
 from hawkxdr.event_bus.envelope import Envelope
-
-TOPIC = "events.received"
+from hawkxdr.event_bus.topics import TOPICS
 
 log = structlog.get_logger(__name__)
 
 
 def _envelope(row: OutboxMessage, traceparent: str | None) -> Envelope:
-    if row.topic != TOPIC:
+    if row.topic not in TOPICS:
         raise ValueError(f"unknown topic {row.topic!r}")
     return Envelope.model_validate(
         {

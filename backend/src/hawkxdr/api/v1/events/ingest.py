@@ -11,8 +11,7 @@ from hawkxdr.core import tracing
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import Event, EventKey, OutboxMessage
 from hawkxdr.core.db.session import tenant_session
-
-TOPIC = "events.received"
+from hawkxdr.event_bus.topics import EVENTS_TOPIC
 
 
 async def store_events(
@@ -68,7 +67,7 @@ async def store_events(
                 [
                     {
                         "org_id": org_id,
-                        "topic": TOPIC,
+                        "topic": EVENTS_TOPIC,
                         "payload": {
                             "event_row_id": str(row.id),
                             "received_at": row.received_at.isoformat(),

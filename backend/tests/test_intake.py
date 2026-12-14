@@ -18,12 +18,12 @@ from redis.asyncio import Redis
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from hawkxdr.api import auth
 from hawkxdr.api.app import create_app
-from hawkxdr.api.v1.events import auth
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import Event, OutboxMessage
-from hawkxdr.core.db.partitions import ensure_events_partitions
+from hawkxdr.core.db.partitions import ensure_partitions
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings, DatabaseSettings
 from hawkxdr.tenants import service, signing
@@ -436,9 +436,9 @@ async def test_missing_partition_is_503_and_retry_succeeds(
                 capsys.readouterr()
                 status, reply = await send(client, signer_for(tenant), body)
                 assert (status, reply) == (503, {"detail": "service unavailable"})
-                assert "events_partition_missing" in capsys.readouterr().err
+                assert "partition_missing" in capsys.readouterr().err
 
-                await ensure_events_partitions(owner_url)
+                await ensure_partitions(owner_url)
                 # The failed attempt left no idempotency record behind.
                 status, reply = await send(client, signer_for(tenant), body)
                 assert (status, reply["results"][0]["status"]) == (202, "accepted")

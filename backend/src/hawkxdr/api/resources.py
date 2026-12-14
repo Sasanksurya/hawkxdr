@@ -14,6 +14,9 @@ from hawkxdr.core.db.outbox import unpublished_count
 from hawkxdr.core.settings import ApiSettings
 from hawkxdr.event_bus import EventBus, create_bus
 from hawkxdr.event_bus.backpressure import BacklogGate
+from hawkxdr.guard.base import StaticFailMode
+from hawkxdr.guard.opa import OpaPolicyEngine
+from hawkxdr.guard.service import Guard
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +31,7 @@ class Resources:
     bus: EventBus
     backlog_gate: BacklogGate
     outbox_gate: BacklogGate
+    guard: Guard
 
     @classmethod
     def create(cls, settings: ApiSettings) -> "Resources":
@@ -52,11 +56,18 @@ class Resources:
                 settings.outbox_intake_limit,
                 settings.backlog_cache_seconds,
             ),
+            guard=Guard(
+                OpaPolicyEngine(str(settings.opa_url), settings.opa_timeout_seconds),
+                StaticFailMode(settings.guard_fail_mode),
+                sessions,
+                settings.guard_max_content_bytes,
+            ),
         )
 
     async def close(self) -> None:
         """Close the pools."""
         try:
+            await self.guard.close()
             await self.bus.close()
             await self.redis.aclose()
         finally:

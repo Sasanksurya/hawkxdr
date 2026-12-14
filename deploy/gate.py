@@ -1,4 +1,4 @@
-"""Stage 1 gate check against the running Compose stack: ``make gate``.
+"""Gate check against the running Compose stack: ``make gate``.
 
 Creates two tenants, attacks and uses the API as a client would, reads the database
 as the runtime role and looks the trace up in Jaeger. Prints a PASS/FAIL table and
@@ -28,6 +28,7 @@ COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("docker-compo
 API_URL = os.environ.get("HAWKXDR_URL", "http://127.0.0.1:8000")
 JAEGER_URL = os.environ.get("JAEGER_URL", "http://127.0.0.1:16686")
 PATH = "/v1/events"
+GUARD_PATH = "/v1/guard/check"
 WORKERS = 2
 WAIT_SECONDS = 45.0
 
@@ -110,6 +111,7 @@ class Gate:
     tenants: dict[str, Tenant] = field(default_factory=dict)
     event: Event | None = None
     trace_id: str = ""
+    decision_id: str = ""
 
     def tenant(self, name: str) -> Tenant:
         """Return a tenant made by the setup check."""
@@ -138,7 +140,8 @@ class Gate:
             org = created["org_id"]
             app = (await admin("create-app", "--org-id", org, "gate"))["app_id"]
             ids = ["--org-id", org, "--app-id", app]
-            key = await admin("issue-api-key", *ids, "--name", "gate", "--scope", "events:write")
+            scopes = ["--scope", "events:write", "--scope", "guard:check"]
+            key = await admin("issue-api-key", *ids, "--name", "gate", *scopes)
             secret = await admin("issue-signing-secret", *ids)
             signer = Signer(key["api_key"], secret["key_id"], secret["signing_secret"])
             self.tenants[name] = Tenant(UUID(org), UUID(app), signer)
@@ -203,10 +206,10 @@ class Gate:
 
         await eventually(complete, "a connected trace (intake, publish, process) in Jaeger")
 
-    async def refused(self, body: bytes, headers: dict[str, str]) -> None:
+    async def refused(self, body: bytes, headers: dict[str, str], path: str = PATH) -> None:
         """Expect 401 for these bytes."""
         async with httpx.AsyncClient(base_url=API_URL, timeout=10) as client:
-            response = await client.post(PATH, content=body, headers=headers)
+            response = await client.post(path, content=body, headers=headers)
         require(response.status_code == 401, f"expected 401, got {response.status_code}")
 
     async def tampered(self) -> None:
@@ -257,6 +260,74 @@ class Gate:
         require(await self.stored(a, self.event) == 1, "stored more than once")
         require(await self.processing_rows(a, self.event) == 1, "processed more than once")
 
+    async def guard(self, tenant: Tenant, content: str) -> dict[str, Any]:
+        """Check ``content`` as ``tenant`` and return the 200 answer."""
+        body = guard_body(content)
+        headers = tenant.signer.headers("POST", GUARD_PATH, body)
+        async with httpx.AsyncClient(base_url=API_URL, timeout=10) as client:
+            response = await client.post(GUARD_PATH, content=body, headers=headers)
+        require(response.status_code == 200, f"guard answered {response.status_code}")
+        answer: dict[str, Any] = response.json()
+        return answer
+
+    async def guard_allows(self) -> None:
+        """Allow a normal input, by policy."""
+        answer = await self.guard(self.tenant("A"), "What is the weather?")
+        require(answer["action"] == "allow", f"answered {answer['action']}")
+        require(not answer["engine_error"], "the engine did not answer")
+        self.decision_id = answer["decision_id"]
+
+    async def guard_blocks(self) -> None:
+        """Block content over the size limit, by its rule."""
+        answer = await self.guard(self.tenant("A"), "x" * 100_000)
+        require(answer["action"] == "block", f"answered {answer['action']}")
+        rules = [match["rule_id"] for match in answer["matches"]]
+        require(rules == ["baseline.content_too_large"], f"matched {rules}")
+
+    async def guard_refuses(self) -> None:
+        """Reject a check changed after signing."""
+        body = guard_body("hello")
+        headers = self.tenant("A").signer.headers("POST", GUARD_PATH, body)
+        await self.refused(guard_body("other"), headers, GUARD_PATH)
+
+    async def guard_recorded(self) -> None:
+        """Store the decision, process it once and hide it from the other tenant."""
+        a, b = self.tenant("A"), self.tenant("B")
+        require(self.decision_id, "no decision was made earlier")
+        stored = f"SELECT count(*) FROM guard_decisions WHERE id = '{self.decision_id}'"  # noqa: S608
+        processed = (
+            "SELECT count(*) FROM event_processing "  # noqa: S608
+            f"WHERE event_row_id = '{self.decision_id}'"
+        )
+        require(await count(a.org_id, stored) == 1, "not stored exactly once")
+        require(await count(b.org_id, stored) == 0, "B can see A's decision")
+
+        async def done() -> bool:
+            return await count(a.org_id, processed) == 1
+
+        await eventually(done, "the worker to process the decision")
+
+    async def guard_fails_closed(self) -> None:
+        """Block while OPA is stopped, then start it again."""
+        a = self.tenant("A")
+        try:
+            await compose("stop", "opa")
+            answer = await self.guard(a, "What is the weather?")
+        finally:
+            await compose("start", "opa")
+        require(answer["action"] == "block", f"answered {answer['action']}")
+        require(answer["engine_error"], "not marked as an engine error")
+
+        async def recovered() -> bool:
+            return not (await self.guard(a, "hello"))["engine_error"]
+
+        await eventually(recovered, "OPA to answer again")
+
+
+def guard_body(content: str) -> bytes:
+    """Return the request body checking ``content``."""
+    return json.dumps({"stage": "input", "content": content}).encode()
+
 
 def new_event() -> Event:
     """Return a fresh login event."""
@@ -301,6 +372,11 @@ async def main() -> int:
         ("expired timestamp: 401", gate.expired),
         ("tenant A cannot read tenant B", gate.isolated),
         ("duplicate event_id: stored once", gate.duplicate),
+        ("guard: normal input allowed", gate.guard_allows),
+        ("guard: oversized content blocked by rule", gate.guard_blocks),
+        ("guard: tampered check 401", gate.guard_refuses),
+        ("guard: decision stored, processed, isolated", gate.guard_recorded),
+        ("guard: OPA stopped, blocks with engine_error", gate.guard_fails_closed),
     ]
     results: list[tuple[str, str]] = []
     for name, check in checks:
