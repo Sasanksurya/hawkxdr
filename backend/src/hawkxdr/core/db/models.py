@@ -160,6 +160,9 @@ class OutboxMessage(UuidPrimaryKey, Timestamps, Base):
     __table_args__ = (
         Index("ix_outbox_unpublished", "created_at", postgresql_where=text("published_at IS NULL")),
         Index(None, "org_id", "created_at"),
+        Index(
+            "ix_outbox_published", "published_at", postgresql_where=text("published_at IS NOT NULL")
+        ),
     )
 
     org_id: Mapped[UUID] = _org_fk()
@@ -167,3 +170,14 @@ class OutboxMessage(UuidPrimaryKey, Timestamps, Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     published_at: Mapped[datetime | None]
+
+
+class EventProcessing(Timestamps, Base):
+    """One row per event a worker has processed. The key makes processing idempotent."""
+
+    __tablename__ = "event_processing"
+
+    # No foreign key to ``events``: its primary key includes the partition key.
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    event_row_id: Mapped[UUID] = mapped_column(primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(server_default=func.now())

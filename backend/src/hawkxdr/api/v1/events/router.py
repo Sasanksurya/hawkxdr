@@ -23,6 +23,7 @@ from hawkxdr.api.v1.events.schemas import (
     ValidationIssue,
 )
 from hawkxdr.core.crypto import DecryptionError
+from hawkxdr.event_bus import BusUnavailableError
 
 router = APIRouter(tags=["events"])
 log = structlog.get_logger(__name__)
@@ -82,7 +83,10 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorResponse, "description": "Authentication failed (no detail given)."},
     413: {"model": ErrorResponse, "description": "Request body too large."},
     422: {"model": ValidationErrorResponse, "description": "Invalid batch."},
-    503: {"model": ErrorResponse, "description": "A dependency is unavailable. Retry later."},
+    503: {
+        "model": ErrorResponse,
+        "description": "A dependency is unavailable or processing is behind. Retry later.",
+    },
 }
 
 
@@ -161,6 +165,13 @@ async def ingest_events(
         identity = await auth.authenticate(
             request, resources, credentials.credentials if credentials else None, body
         )
+        if await resources.backlog_gate.overloaded():
+            log.warning("intake_backpressure", org_id=str(identity.org_id))
+            response = _error(503, "service busy")
+            response.headers["Retry-After"] = str(
+                resources.settings.backpressure_retry_after_seconds
+            )
+            return response
         batch = _parse(body, resources)
         if isinstance(batch, JSONResponse):
             return batch
@@ -179,6 +190,9 @@ async def ingest_events(
         return _error(401, "unauthorized")
     except auth.Unavailable as failure:
         log.error("intake_unavailable", reason=failure.reason, exc_info=failure.__cause__)
+        return _error(503, "service unavailable")
+    except BusUnavailableError as failure:
+        log.error("intake_unavailable", reason="event bus unavailable", error=str(failure))
         return _error(503, "service unavailable")
     except DecryptionError as failure:
         log.error("intake_unavailable", reason="signing secret not decryptable", error=str(failure))

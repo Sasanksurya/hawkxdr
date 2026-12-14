@@ -20,6 +20,8 @@ dependencies = [
 
 [project.scripts]
 hawkxdr-admin = "hawkxdr.tenants.cli:app"
+hawkxdr-relay = "hawkxdr.event_bus.__main__:main"
+hawkxdr-worker = "hawkxdr.workers.__main__:main"
 
 [build-system]
 requires = ["hatchling"]

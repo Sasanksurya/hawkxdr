@@ -2,16 +2,16 @@
 
 **AI investigates, policy blocks, a human approves, the system acts and proves it worked.**
 
-Status: ✅ exists after stage 1b · ⬜ planned (stage in brackets).
+Status: ✅ exists after stage 1c · ⬜ planned (stage in brackets).
 
 ```
  AI app / agent ── SDK, signed events ✅ ─▶ API ✅ ─▶ inline guard (OPA) ⬜2 ─▶ allow / block
         │                                     │
         └── tool calls ─▶ MCP gateway ⬜4     ▼
                                    Postgres ✅ (events, outbox)
-                                              │ outbox relay ⬜1c
+                                              │ outbox relay ✅
                                               ▼
-                               event bus on Redis ⬜1c ─▶ workers, DLQ ⬜1c
+                               event bus on Redis ✅ ─▶ workers, DLQ ✅
                                               ▼
                          detection ⬜2 ─▶ incidents ⬜3 ─▶ alerts ⬜3
                                               ▼
@@ -26,13 +26,14 @@ Status: ✅ exists after stage 1b · ⬜ planned (stage in brackets).
 
 | Component | State | Notes |
 |---|---|---|
-| `core` | ✅ | env-only settings, JSON logs with `request_id`, async engine, tenant sessions |
+| `core` | ✅ | env-only settings, JSON logs with `request_id`, async engine, tenant sessions, backoff |
 | `api` | ✅ | app factory, `/healthz`, `/readyz`, signed `POST /v1/events` |
 | `tenants` | ✅ | organizations, applications, hashed API keys, encrypted signing secrets, `hawkxdr-admin` CLI |
-| Data model | ✅ | tenant tables, monthly-partitioned `events`, `event_keys`, `outbox`, RLS |
-| Compose, CI | ✅ | Postgres 16, Redis 7, migrate job, partition maintenance, API |
+| Data model | ✅ | tenant tables, monthly-partitioned `events`, `event_keys`, `outbox`, `event_processing`, RLS |
+| Compose, CI | ✅ | Postgres 16, Redis 7, migrate job, partition maintenance, API, relay, 2 workers |
 | Signed intake, minimal SDK | ✅ | SDK in `sdk/`: signer and `send_events()` |
-| Event bus, outbox relay, workers, DLQ | ⬜ 1c | |
+| `event_bus` | ✅ | `EventBus` interface, Redis Streams, outbox relay (`hawkxdr-relay`), backpressure |
+| `workers` | ✅ | `hawkxdr-worker`: handler registry, retries, dead letters; no detection handlers yet |
 | OpenTelemetry | ⬜ 1d | |
 | guard, detection, incidents, alerts | ⬜ 2–3 | policies live in `policies/` |
 | MCP gateway, investigator, approvals, executor, audit | ⬜ 4–6 | |
@@ -47,6 +48,15 @@ The Postgres superuser only creates these two roles.
 
 RLS protects against application bugs such as a missing filter. It does not protect against
 stolen `hawkxdr_app` credentials, whose holder can set any organization ID.
+
+## Delivery
+
+Delivery is at least once. The relay may publish a message twice and a worker may receive it
+again; the `event_processing` key makes a handler's database writes happen once. Anything a
+handler does outside its transaction must tolerate repetition.
+
+`hawkxdr_relay` is the one cross-tenant role: it reads `outbox`, marks rows published and
+deletes published ones, and has no access to any other table.
 
 ## Principles
 

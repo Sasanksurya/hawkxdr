@@ -1,6 +1,18 @@
 # Local stack. Variables are listed in ../.env.example; copy it to deploy/.env.
 name: hawkxdr
 
+# Healthy while the main loop keeps touching its heartbeat file.
+x-heartbeat: &heartbeat
+  test:
+    - CMD
+    - python
+    - -c
+    - import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/hawkxdr-heartbeat') > 30)
+  interval: 10s
+  timeout: 3s
+  start_period: 10s
+  retries: 3
+
 x-app-image: &app-image
   image: hawkxdr-api:local
   build:
@@ -14,6 +26,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       HAWKXDR_OWNER_PASSWORD: ${HAWKXDR_OWNER_PASSWORD:?set HAWKXDR_OWNER_PASSWORD}
       HAWKXDR_APP_PASSWORD: ${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}
+      HAWKXDR_RELAY_PASSWORD: ${HAWKXDR_RELAY_PASSWORD:?set HAWKXDR_RELAY_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
@@ -28,7 +41,15 @@ services:
   redis:
     image: redis:7
     # noeviction: an evicted nonce could be replayed.
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    # appendfsync always: a published message is already marked sent in the outbox.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - always
+      - --maxmemory-policy
+      - noeviction
     volumes:
       - redis-data:/data
     healthcheck:
@@ -82,6 +103,46 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  relay:
+    <<: *app-image
+    command: ["hawkxdr-relay"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hawkxdr_relay:${HAWKXDR_RELAY_PASSWORD:?set HAWKXDR_RELAY_PASSWORD}@postgres:5432/hawkxdr
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck: *heartbeat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # Scale with `docker compose up --scale worker=N`.
+  worker:
+    <<: *app-image
+    command: ["hawkxdr-worker"]
+    deploy:
+      replicas: 2
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck: *heartbeat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # Longer than SHUTDOWN_TIMEOUT_SECONDS, so in-flight work can finish.
     stop_grace_period: 30s
     restart: unless-stopped
 

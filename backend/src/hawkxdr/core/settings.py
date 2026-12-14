@@ -5,9 +5,10 @@ migration (owner) credentials. A missing required variable raises at start-up.
 """
 
 import re
-from typing import Literal
+from pathlib import Path
+from typing import Literal, Self
 
-from pydantic import Field, RedisDsn, SecretStr, field_validator
+from pydantic import Field, RedisDsn, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -53,19 +54,85 @@ class CryptoSettings(_EnvSettings):
         return bytes.fromhex(self.hawkxdr_master_key.get_secret_value())
 
 
-class ApiSettings(DatabaseSettings, CryptoSettings):
-    """Settings for the HTTP API process."""
+class EventBusSettings(LoggingSettings):
+    """The event bus. Every process that touches it must use the same values."""
 
     redis_url: RedisDsn
+    redis_timeout_seconds: float = Field(default=2.0, gt=0)
+    event_stream: str = Field(default="hawkxdr:events", min_length=1)
+    event_consumer_group: str = Field(default="workers", min_length=1)
+    # Above this length, consumed entries are trimmed. Unconsumed ones never are.
+    event_stream_maxlen: int = Field(default=100_000, ge=1)
+    # Backlog (undelivered, pending and waiting to retry) at which intake returns 503.
+    backlog_intake_limit: int = Field(default=50_000, ge=1)
+    # Backlog at which the relay stops publishing.
+    backlog_relay_limit: int = Field(default=80_000, ge=1)
+
+    @model_validator(mode="after")
+    def _limits_are_ordered(self) -> Self:
+        if not self.backlog_intake_limit <= self.backlog_relay_limit < self.event_stream_maxlen:
+            raise ValueError(
+                "require BACKLOG_INTAKE_LIMIT <= BACKLOG_RELAY_LIMIT < EVENT_STREAM_MAXLEN"
+            )
+        return self
+
+
+class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings):
+    """Settings for the HTTP API process."""
+
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
     readiness_timeout_seconds: float = Field(default=2.0, gt=0)
     shutdown_timeout_seconds: int = Field(default=20, ge=1)
-    redis_timeout_seconds: float = Field(default=2.0, gt=0)
     intake_max_body_bytes: int = Field(default=1_048_576, ge=1)
     intake_max_batch_events: int = Field(default=100, ge=1, le=1000)
     intake_max_attributes_bytes: int = Field(default=16_384, ge=2)
     signature_tolerance_seconds: int = Field(default=300, ge=1, le=3600)
+    backlog_cache_seconds: float = Field(default=1.0, ge=0)
+    backpressure_retry_after_seconds: int = Field(default=5, ge=1)
+
+
+class _ProcessSettings(DatabaseSettings, EventBusSettings):
+    shutdown_timeout_seconds: float = Field(default=20.0, gt=0)
+    # Touched by the main loop; the container healthcheck reads its age.
+    heartbeat_file: Path = Path("/tmp/hawkxdr-heartbeat")  # noqa: S108
+
+
+class RelaySettings(_ProcessSettings):
+    """Settings for the outbox relay. ``DATABASE_URL`` uses the ``hawkxdr_relay`` role."""
+
+    relay_batch_size: int = Field(default=100, ge=1, le=10_000)
+    relay_poll_interval_seconds: float = Field(default=0.2, gt=0)
+    relay_backoff_base_seconds: float = Field(default=0.5, gt=0)
+    relay_backoff_max_seconds: float = Field(default=30.0, gt=0)
+    outbox_retention_seconds: int = Field(default=604_800, ge=0)
+    outbox_cleanup_interval_seconds: float = Field(default=300.0, gt=0)
+
+
+class WorkerSettings(_ProcessSettings):
+    """Settings for a worker process."""
+
+    worker_concurrency: int = Field(default=10, ge=1, le=1000)
+    worker_max_attempts: int = Field(default=5, ge=1)
+    worker_retry_base_seconds: float = Field(default=1.0, gt=0)
+    worker_retry_max_seconds: float = Field(default=300.0, gt=0)
+    worker_handler_timeout_seconds: float = Field(default=15.0, gt=0)
+    # A message idle this long belonged to a crashed worker and is taken over.
+    worker_claim_idle_seconds: float = Field(default=60.0, gt=0)
+    worker_block_seconds: float = Field(default=1.0, gt=0)
+
+    @model_validator(mode="after")
+    def _every_task_can_get_a_connection(self) -> Self:
+        # Waiting for a connection would count against the handler timeout.
+        if self.worker_concurrency > self.db_pool_size + self.db_max_overflow:
+            raise ValueError("WORKER_CONCURRENCY must not exceed DB_POOL_SIZE + DB_MAX_OVERFLOW")
+        return self
+
+    @model_validator(mode="after")
+    def _slow_work_is_not_reclaimed(self) -> Self:
+        if self.worker_claim_idle_seconds <= self.worker_handler_timeout_seconds:
+            raise ValueError("WORKER_CLAIM_IDLE_SECONDS must exceed WORKER_HANDLER_TIMEOUT_SECONDS")
+        return self
 
 
 class MigrationSettings(_EnvSettings):
