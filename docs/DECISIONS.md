@@ -48,3 +48,28 @@
 | Events partitioned by receipt time; `occurred_at` kept in the payload, unbounded | Partition by `occurred_at` | Clients cannot choose a partition; late events are still accepted. |
 | Request schema rejects unknown fields, NUL, non-finite numbers and deep nesting | Let Postgres reject | A client error should be 422, not 500. |
 | `maintenance` service loops inside `hawkxdr-admin` as the owner | cron in the image; API does it | No extra software, and the API never holds owner credentials. Kubernetes will use a CronJob (stage 9). |
+
+## Stage 1c
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| `EventBus` Protocol; only `event_bus/` uses Redis stream commands (a test checks) | Call Redis where needed | Kafka or Redpanda can replace it in one package. |
+| Envelope holds references and the event `type`; `message_id` is the outbox row ID | Carry the payload; new ID per publish | No tenant data on the bus, handlers can filter by type, and duplicates are recognisable. |
+| `hawkxdr_relay` role with policies on `outbox` only, no `BYPASSRLS` | `BYPASSRLS`; `SECURITY DEFINER` function; one relay per tenant | The exception to tenant isolation is one table and one role. |
+| Relay may also `DELETE`, by policy only published rows | SELECT and UPDATE only; delete from `maintenance` | Retention needs it, and the owner is under forced RLS too. A bug cannot delete unsent rows. |
+| Rows are marked published in the transaction that locked them | Claim, commit, then publish | A crash duplicates a message instead of losing it, with no stuck claimed state. |
+| A row that cannot form an envelope is dead-lettered and marked published | Retry forever | It must not block the rows behind it. |
+| `XTRIM MINID ~` of consumed entries once above the maximum length | `XADD MAXLEN ~` | `MAXLEN` discards unconsumed messages that the outbox already calls sent. The stream may exceed the maximum. |
+| Failed messages wait in a sorted set, then go to a per-group redeliver stream | Leave pending and reclaim later; publish back to the main stream | Delays can grow, pending means only "in flight or crashed", and a later second group is not redelivered to. |
+| Attempts = stored count plus takeovers | Count failures only | A message that crashes its worker every time still reaches the dead letters. |
+| No heartbeat on pending messages; claim idle time must exceed handler timeout | Refresh ownership while working | Less machinery. A handler cannot outlive its timeout. |
+| `event_processing` row inserted first, in the handlers' transaction | Insert after the handlers; separate transaction | Database effects happen once, and a concurrent duplicate waits instead of running. |
+| Bad envelope or missing event is dead-lettered at once | Retry | Events commit before publication, so neither can heal. |
+| Dead letters are never trimmed | Capped stream | Dropping failures silently hides them. |
+| Database errors are recorded by class name only | Full message | Messages can quote tenant data. |
+| Redis `appendfsync always` | `everysec` | A lost second of the bus is lost events, since the outbox says sent. |
+| Backlog = lag + pending + waiting retries; intake limit <= relay limit < maximum length | Stream length | Length includes consumed history. |
+| Backpressure is checked after authentication | Before it | Unauthenticated callers learn nothing about load. |
+| Heartbeat file healthcheck | HTTP server in relay and worker | No port or extra dependency. A dependency outage does not restart them. |
+| Role script is idempotent; `make roles` adds roles to an existing volume | Recreate the volume; give migrations `CREATEROLE` | Keeps data, and the owner stays unable to create roles. |
+| 14 attempts, delays doubling from 1 s to a 60 s cap (4 to 8 minutes) | 5 attempts (about 15 s); fewer, longer delays | A short outage should not dead-letter work, and a low cap resumes soon after recovery. A message that always fails takes longer to surface. |

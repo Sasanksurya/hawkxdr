@@ -1,7 +1,11 @@
-"""Admin command line: ``hawkxdr-admin``. Connects as the runtime role."""
+"""Admin command line: ``hawkxdr-admin``.
+
+Tenant commands connect as the runtime role; dead-letter commands use only the bus.
+"""
 
 import asyncio
 import contextlib
+import json
 import signal
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
@@ -19,9 +23,11 @@ from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import (
     CryptoSettings,
     DatabaseSettings,
+    EventBusSettings,
     LoggingSettings,
     MigrationSettings,
 )
+from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
 from hawkxdr.tenants import service, signing
 
 app = typer.Typer(
@@ -151,6 +157,61 @@ def revoke_signing_secret(org_id: OrgId, key_id: SecretId) -> None:
     """Revoke a signing secret immediately."""
     _run(lambda f: signing.revoke_signing_secret(f, org_id, key_id))
     typer.echo(f"revoked: {key_id}")
+
+
+def _run_bus[T](operation: Callable[[EventBus], Awaitable[T]]) -> T:
+    """Run one operation on the event bus, exiting 1 if it is unavailable."""
+    settings = _settings(EventBusSettings)
+    configure_logging(settings.log_level)
+
+    async def execute() -> T:
+        bus = create_bus(settings)
+        try:
+            return await operation(bus)
+        finally:
+            await bus.close()
+
+    try:
+        return asyncio.run(execute())
+    except BusUnavailableError as error:
+        typer.echo(f"error: event bus unavailable: {error}", err=True)
+        raise typer.Exit(code=1) from None
+
+
+@app.command()
+def dlq_list(limit: Annotated[int, typer.Option(min=1, max=10_000)] = 100) -> None:
+    """List dead letters, oldest first, one JSON object per line."""
+    for letter in _run_bus(lambda bus: bus.list_dead_letters(limit)):
+        # JSON escaping: message bodies are data and may hold terminal control codes.
+        record = {
+            "id": letter.id,
+            "failed_at": letter.failed_at,
+            "attempts": letter.attempts,
+            "reason": letter.reason,
+            "body": letter.body.decode(errors="replace"),
+        }
+        typer.echo(json.dumps(record))
+
+
+@app.command()
+def dlq_replay(
+    dead_letter_id: Annotated[str, typer.Argument(help="ID shown by dlq-list.")],
+) -> None:
+    """Deliver one dead letter to the workers again."""
+    if not _run_bus(lambda bus: bus.replay_dead_letter(dead_letter_id)):
+        typer.echo("error: dead letter not found", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"replayed: {dead_letter_id}")
+
+
+@app.command()
+def dlq_purge(
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Permanently delete every dead letter."""
+    if not yes:
+        typer.confirm("Permanently delete all dead letters?", abort=True)
+    typer.echo(f"purged: {_run_bus(lambda bus: bus.purge_dead_letters())}")
 
 
 async def _maintain(owner_url: str, months_ahead: int, interval: int) -> None:

@@ -1,17 +1,18 @@
 """Tenant isolation, enforced by Postgres for the runtime role."""
 
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import Base, Event, EventKey
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import DatabaseSettings
-from tests.conftest import Tenant
+from tests.conftest import Postgres, Tenant
 
 # Derived from the models, so a new table is covered (or fails) automatically.
 TABLES = sorted(Base.metadata.tables)
@@ -179,3 +180,84 @@ async def test_every_table_forces_rls(engine: AsyncEngine) -> None:
         tables = rows.all()
     assert [name for name, forced, _ in tables if not forced] == []
     assert sorted(name for name, _, partition in tables if not partition) == TABLES
+
+
+@pytest.fixture
+async def relay_engine(postgres: Postgres) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(postgres.relay_url)
+    yield engine
+    await engine.dispose()
+
+
+async def test_relay_role_has_no_way_around_rls(relay_engine: AsyncEngine) -> None:
+    async with relay_engine.connect() as connection:
+        role = (
+            await connection.execute(
+                text(
+                    "SELECT current_user, rolsuper, rolbypassrls, rolcreaterole, "
+                    "pg_has_role(current_user, 'hawkxdr_owner', 'MEMBER'), "
+                    "pg_has_role(current_user, 'hawkxdr_app', 'MEMBER') "
+                    "FROM pg_roles WHERE rolname = current_user"
+                )
+            )
+        ).one()
+    assert tuple(role) == ("hawkxdr_relay", False, False, False, False, False)
+
+
+async def test_relay_role_reads_and_marks_every_tenants_outbox(
+    relay_engine: AsyncEngine, tenant: Tenant, other_tenant: Tenant
+) -> None:
+    both = {"orgs": [tenant.org_id, other_tenant.org_id]}
+    async with relay_engine.connect() as connection, connection.begin() as transaction:
+        marked = await connection.scalars(
+            text(
+                "UPDATE outbox SET published_at = now(), attempts = attempts + 1 "
+                "WHERE org_id = ANY(:orgs) RETURNING org_id"
+            ),
+            both,
+        )
+        assert set(marked) == set(both["orgs"])
+        await transaction.rollback()
+
+
+@pytest.mark.parametrize("table", [name for name in TABLES if name != "outbox"])
+@pytest.mark.parametrize(
+    "statement",
+    ["SELECT 1 FROM {table}", "DELETE FROM {table}", "UPDATE {table} SET updated_at = now()"],
+)
+async def test_relay_role_cannot_touch_other_tables(
+    relay_engine: AsyncEngine, table: str, statement: str
+) -> None:
+    async with relay_engine.connect() as connection:
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await connection.execute(text(statement.format(table=table)))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "INSERT INTO outbox (org_id, topic, payload) VALUES (gen_random_uuid(), 't', '{}')",
+        "UPDATE outbox SET payload = '{}'",
+        "UPDATE outbox SET org_id = gen_random_uuid()",
+        "UPDATE outbox SET topic = 'x'",
+        "TRUNCATE outbox",
+        "CREATE TABLE public.intruder (id int)",
+        "SET ROLE hawkxdr_app",
+    ],
+)
+async def test_relay_role_can_only_publish(relay_engine: AsyncEngine, statement: str) -> None:
+    async with relay_engine.connect() as connection:
+        with pytest.raises(DBAPIError, match=r"(?i)permission|denied"):
+            await connection.execute(text(statement))
+
+
+async def test_relay_role_cannot_delete_unpublished_rows(
+    relay_engine: AsyncEngine, factory: SessionFactory, tenant: Tenant
+) -> None:
+    async with relay_engine.begin() as connection:
+        deleted = await connection.execute(
+            text("DELETE FROM outbox WHERE org_id = :org RETURNING 1"), {"org": tenant.org_id}
+        )
+        assert deleted.all() == []
+    async with tenant_session(factory, tenant.org_id) as session:
+        assert await session.scalar(text("SELECT count(*) FROM outbox")) == 1

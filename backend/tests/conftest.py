@@ -25,7 +25,7 @@ from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 from hawkxdr.api.app import create_app
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
-from hawkxdr.core.db.models import ApiKey, Event, EventKey, OutboxMessage
+from hawkxdr.core.db.models import ApiKey, Event, EventKey, EventProcessing, OutboxMessage
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings, DatabaseSettings
 from hawkxdr.tenants import service, signing
@@ -45,6 +45,7 @@ class Postgres:
     superuser_password: str
     owner_password: str
     app_password: str
+    relay_password: str
 
     def url(self, role: str, password: str, database: str = DATABASE) -> str:
         return f"postgresql+asyncpg://{role}:{password}@{self.host}:{self.port}/{database}"
@@ -52,6 +53,10 @@ class Postgres:
     @property
     def app_url(self) -> str:
         return self.url("hawkxdr_app", self.app_password)
+
+    @property
+    def relay_url(self) -> str:
+        return self.url("hawkxdr_relay", self.relay_password)
 
     @property
     def owner_url(self) -> str:
@@ -76,13 +81,14 @@ def alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="session")
 def postgres() -> Iterator[Postgres]:
-    superuser, owner, app = (secrets.token_hex(16) for _ in range(3))
+    superuser, owner, app, relay = (secrets.token_hex(16) for _ in range(4))
     container = (
         DockerContainer("postgres:16")
         .with_env("POSTGRES_PASSWORD", superuser)
         .with_env("POSTGRES_DB", DATABASE)
         .with_env("HAWKXDR_OWNER_PASSWORD", owner)
         .with_env("HAWKXDR_APP_PASSWORD", app)
+        .with_env("HAWKXDR_RELAY_PASSWORD", relay)
         .with_volume_mapping(str(INIT_SCRIPT), "/docker-entrypoint-initdb.d/init-roles.sh", "ro")
         .with_exposed_ports(5432)
         # The first "ready" message comes from the temporary server used during init.
@@ -97,6 +103,7 @@ def postgres() -> Iterator[Postgres]:
             superuser_password=superuser,
             owner_password=owner,
             app_password=app,
+            relay_password=relay,
         )
         alembic(server.owner_url, "upgrade", "head")
         yield server
@@ -196,6 +203,7 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         session.add(Event(org_id=org_id, app_id=app_id, event_id=event_id, type="t", payload={}))
         session.add(EventKey(org_id=org_id, app_id=app_id, event_id=event_id))
         session.add(OutboxMessage(org_id=org_id, topic="t", payload={}))
+        session.add(EventProcessing(org_id=org_id, event_row_id=uuid4()))
     async with tenant_session(factory, org_id) as session:
         assert await session.get(ApiKey, key.key_id) is not None
     return Tenant(org_id=org_id, app_id=app_id, key=key, secret=secret)

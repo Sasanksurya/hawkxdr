@@ -19,7 +19,10 @@ curl http://127.0.0.1:8000/readyz
 ```
 
 The database roles and passwords are created when the Postgres volume is first
-initialised. To change them later, alter the roles or remove the volume.
+initialised. To change a password later, alter the role or remove the volume.
+
+**Upgrading a volume created before stage 1c:** set `HAWKXDR_RELAY_PASSWORD` in
+`deploy/.env`, then run `make roles` before `make up`.
 
 `make migrate` applies migrations and creates the next three monthly `events` partitions.
 The `maintenance` service keeps them ahead, at start-up and daily. Kubernetes will use a
@@ -35,7 +38,8 @@ docker compose -f deploy/docker-compose.yml run --rm api hawkxdr-admin --help
 ```
 
 Commands: `create-org`, `create-app`, `issue-api-key`, `rotate-api-key`, `revoke-api-key`,
-`issue-signing-secret`, `rotate-signing-secret`, `revoke-signing-secret`, `ensure-partitions`.
+`issue-signing-secret`, `rotate-signing-secret`, `revoke-signing-secret`, `ensure-partitions`,
+`dlq-list`, `dlq-replay`, `dlq-purge`.
 A raw API key or signing secret is printed once. API keys are stored hashed, signing
 secrets encrypted.
 
@@ -48,6 +52,20 @@ the Python client. With `HAWKXDR_API_KEY`, `HAWKXDR_KEY_ID` and `HAWKXDR_SIGNING
 ```bash
 uv run --no-project --python 3.12 --with ./sdk python examples/send_event.py
 ```
+
+## Processing
+
+`relay` publishes stored events to Redis Streams and `worker` processes them (two by default;
+`docker compose -f deploy/docker-compose.yml up -d --scale worker=4`). When processing falls
+behind, `POST /v1/events` answers 503 with `Retry-After`.
+
+A message that keeps failing goes to the dead-letter queue:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec api hawkxdr-admin dlq-list
+```
+
+`dlq-replay <id>` delivers one again after the cause is fixed; `dlq-purge` deletes them all.
 
 ## Develop
 
