@@ -2,8 +2,6 @@
 
 import json
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -12,19 +10,11 @@ from pydantic import ValidationError
 from hawkxdr.api.app import create_app
 from hawkxdr.api.resources import get_resources
 from hawkxdr.core.settings import ApiSettings, MigrationSettings
+from tests.conftest import MASTER_KEY, client_for
 
 # Nothing listens on port 1.
 DOWN_DATABASE = "postgresql+asyncpg://hawkxdr_app:unused@127.0.0.1:1/hawkxdr"
 DOWN_REDIS = "redis://127.0.0.1:1/0"
-
-
-@asynccontextmanager
-async def client_for(settings: ApiSettings) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
 
 
 async def test_healthz_is_200(api_settings: ApiSettings) -> None:
@@ -50,6 +40,7 @@ async def test_readyz_is_503_when_a_dependency_is_down(
     values = {
         "database_url": api_settings.database_url,
         "redis_url": api_settings.redis_url,
+        "hawkxdr_master_key": api_settings.hawkxdr_master_key,
         field: url,
     }
     async with client_for(ApiSettings.model_validate(values)) as client:
@@ -92,12 +83,13 @@ async def test_shutdown_closes_pools(api_settings: ApiSettings) -> None:
     assert engine.pool is not pool  # dispose() replaces the pool
 
 
-@pytest.mark.parametrize("missing", ["DATABASE_URL", "REDIS_URL"])
+@pytest.mark.parametrize("missing", ["DATABASE_URL", "REDIS_URL", "HAWKXDR_MASTER_KEY"])
 def test_missing_required_variable_fails_fast(
     monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", DOWN_DATABASE)
     monkeypatch.setenv("REDIS_URL", DOWN_REDIS)
+    monkeypatch.setenv("HAWKXDR_MASTER_KEY", MASTER_KEY)
     monkeypatch.delenv(missing)
     with pytest.raises(ValidationError, match=missing.lower()):
         ApiSettings()

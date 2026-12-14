@@ -13,7 +13,7 @@ Docker with Compose, [uv](https://docs.astral.sh/uv/), and make. uv installs Pyt
 ## Run locally
 
 ```bash
-cp .env.example deploy/.env   # then fill in the three Compose passwords
+cp .env.example deploy/.env   # then fill in the Compose passwords and HAWKXDR_MASTER_KEY
 make up
 curl http://127.0.0.1:8000/readyz
 ```
@@ -22,6 +22,11 @@ The database roles and passwords are created when the Postgres volume is first
 initialised. To change them later, alter the roles or remove the volume.
 
 `make migrate` applies migrations and creates the next three monthly `events` partitions.
+The `maintenance` service keeps them ahead, at start-up and daily. Kubernetes will use a
+CronJob running `hawkxdr-admin ensure-partitions` instead (stage 9).
+
+`HAWKXDR_MASTER_KEY` is 64 hex characters (`openssl rand -hex 32`). It encrypts signing
+secrets: back it up, because without it they cannot be used.
 
 ## Manage tenants
 
@@ -29,8 +34,20 @@ initialised. To change them later, alter the roles or remove the volume.
 docker compose -f deploy/docker-compose.yml run --rm api hawkxdr-admin --help
 ```
 
-Commands: `create-org`, `create-app`, `issue-api-key`, `rotate-api-key`, `revoke-api-key`.
-A raw API key is printed once and only its hash is stored.
+Commands: `create-org`, `create-app`, `issue-api-key`, `rotate-api-key`, `revoke-api-key`,
+`issue-signing-secret`, `rotate-signing-secret`, `revoke-signing-secret`, `ensure-partitions`.
+A raw API key or signing secret is printed once. API keys are stored hashed, signing
+secrets encrypted.
+
+## Send events
+
+`POST /v1/events` needs an API key with the `events:write` scope (`--scope events:write`)
+and a signing secret. The request format is in `http://127.0.0.1:8000/docs`; `sdk/` holds
+the Python client. With `HAWKXDR_API_KEY`, `HAWKXDR_KEY_ID` and `HAWKXDR_SIGNING_SECRET` set:
+
+```bash
+uv run --no-project --python 3.12 --with ./sdk python examples/send_event.py
+```
 
 ## Develop
 

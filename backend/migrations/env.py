@@ -7,10 +7,9 @@ from sqlalchemy import Connection, pool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from hawkxdr.core.db.models import Base
+from hawkxdr.core.db.partitions import MONTHS_AHEAD
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import MigrationSettings
-
-MONTHS_AHEAD = 3
 
 
 def _run(connection: Connection) -> None:

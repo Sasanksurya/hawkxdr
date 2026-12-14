@@ -1,0 +1,14 @@
+[project]
+name = "hawkxdr-sdk"
+version = "0.1.0"
+description = "Python client for sending signed events to HawkXDR."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["httpx>=0.29.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hawkxdr_sdk"]

@@ -26,3 +26,25 @@
 | Logs go to stderr | stdout | The CLI prints keys and IDs on stdout. |
 | SQLAlchemy 2.1 (2.0-style API) | Pin `<2.1` | Current release of the same API. |
 | Test Postgres runs the Compose role script | Separate test setup | Tests exercise the real roles. |
+
+## Stage 1b
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| Signing secrets encrypted with AES-256-GCM; org, app, key ID and key version as associated data | Hash them; plaintext; external KMS | HMAC needs the secret back. A ciphertext moved to another row does not decrypt. KMS would add a required service. |
+| One master key, with its version stored per row | Keyring now | Enough to rotate later without a schema change. |
+| `key_id` is `hsk_<16 hex>`; several may be active per app | One secret per app | Rotation without downtime. |
+| API key must have the `events:write` scope | Any valid key | Scopes mean nothing unless enforced. |
+| Check order: size, API key, scope, timestamp, secret, signature, nonce, then schema | Nonce first; schema first | Only signed requests write to Redis, and unauthenticated callers learn nothing about the schema. |
+| Body read and validated by hand; OpenAPI schema added explicitly | FastAPI body parameter | FastAPI parses the body before authentication. |
+| Size limit counted while streaming | Trust `Content-Length` | Chunked requests have no length. |
+| Nonce kept for twice the tolerance plus 60 s; freshness rechecked after claiming it | TTL equal to the tolerance | A future-dated request stays valid for twice the tolerance, so a shorter TTL allows replay. |
+| Redis runs with `noeviction` | Default or LRU policy | An evicted nonce could be replayed. A lost nonce (Redis crash) can only produce duplicates, which `event_id` absorbs. |
+| 503 when Redis, Postgres, the partition or decryption fails | 401 or 500 | Fail closed, and tell the client it may retry. |
+| Server has its own HMAC code; the SDK is the only signer | Server imports the SDK | No runtime dependency on client code. Tests sign with the SDK and check a fixed vector. |
+| SDK is imported from source in tests, not a backend dependency | uv path dependency | Keeps the Docker build context at `backend/`. |
+| First write of an `event_id` wins; IDs claimed in sorted order | Compare payloads; client order | Idempotency by key, without deadlocks between overlapping batches. |
+| One outbox row per event, holding a reference | Full copy; one row per batch | No duplicated data, and each event retries on its own. |
+| Events partitioned by receipt time; `occurred_at` kept in the payload, unbounded | Partition by `occurred_at` | Clients cannot choose a partition; late events are still accepted. |
+| Request schema rejects unknown fields, NUL, non-finite numbers and deep nesting | Let Postgres reject | A client error should be 422, not 500. |
+| `maintenance` service loops inside `hawkxdr-admin` as the owner | cron in the image; API does it | No extra software, and the API never holds owner credentials. Kubernetes will use a CronJob (stage 9). |

@@ -2,16 +2,16 @@
 
 **AI investigates, policy blocks, a human approves, the system acts and proves it worked.**
 
-Status: ✅ exists after stage 1a · ⬜ planned (stage in brackets).
+Status: ✅ exists after stage 1b · ⬜ planned (stage in brackets).
 
 ```
- AI app / agent ── SDK, signed events ⬜1b ─▶ API ✅ ─▶ inline guard (OPA) ⬜2 ─▶ allow / block
+ AI app / agent ── SDK, signed events ✅ ─▶ API ✅ ─▶ inline guard (OPA) ⬜2 ─▶ allow / block
         │                                     │
         └── tool calls ─▶ MCP gateway ⬜4     ▼
                                    Postgres ✅ (events, outbox)
-                                              │ outbox relay ⬜1b
+                                              │ outbox relay ⬜1c
                                               ▼
-                               event bus on Redis ⬜1b ─▶ workers, DLQ ⬜1b
+                               event bus on Redis ⬜1c ─▶ workers, DLQ ⬜1c
                                               ▼
                          detection ⬜2 ─▶ incidents ⬜3 ─▶ alerts ⬜3
                                               ▼
@@ -19,7 +19,7 @@ Status: ✅ exists after stage 1a · ⬜ planned (stage in brackets).
                                               ▼
               human approval ⬜6 ─▶ executor ⬜6 ─▶ verify ⬜6      console (React) ⬜7
 
- Across every step: audit hash chain ⬜6 · OpenTelemetry traces ⬜1c
+ Across every step: audit hash chain ⬜6 · OpenTelemetry traces ⬜1d
 ```
 
 ## Components
@@ -27,12 +27,13 @@ Status: ✅ exists after stage 1a · ⬜ planned (stage in brackets).
 | Component | State | Notes |
 |---|---|---|
 | `core` | ✅ | env-only settings, JSON logs with `request_id`, async engine, tenant sessions |
-| `api` | ✅ | app factory, `/healthz`, `/readyz`, `/v1` router with no endpoints yet |
-| `tenants` | ✅ | organizations, applications, hashed API keys, `hawkxdr-admin` CLI |
+| `api` | ✅ | app factory, `/healthz`, `/readyz`, signed `POST /v1/events` |
+| `tenants` | ✅ | organizations, applications, hashed API keys, encrypted signing secrets, `hawkxdr-admin` CLI |
 | Data model | ✅ | tenant tables, monthly-partitioned `events`, `event_keys`, `outbox`, RLS |
-| Compose, CI | ✅ | Postgres 16, Redis 7, migrate job, API |
-| SDK, signed intake, event bus, workers | ⬜ 1b | |
-| OpenTelemetry | ⬜ 1c | |
+| Compose, CI | ✅ | Postgres 16, Redis 7, migrate job, partition maintenance, API |
+| Signed intake, minimal SDK | ✅ | SDK in `sdk/`: signer and `send_events()` |
+| Event bus, outbox relay, workers, DLQ | ⬜ 1c | |
+| OpenTelemetry | ⬜ 1d | |
 | guard, detection, incidents, alerts | ⬜ 2–3 | policies live in `policies/` |
 | MCP gateway, investigator, approvals, executor, audit | ⬜ 4–6 | |
 | Console, simulator, red team, scale, packaging | ⬜ 7–10 | |

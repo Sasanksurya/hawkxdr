@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Text,
@@ -96,6 +97,20 @@ class ApiKey(UuidPrimaryKey, Timestamps, Base):
     scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
     last_used_at: Mapped[datetime | None]
     expires_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+
+
+class AppSigningSecret(Timestamps, Base):
+    """An application's request-signing secret, encrypted with the master key."""
+
+    __tablename__ = "app_signing_secrets"
+    __table_args__ = (_app_fk(), Index(None, "org_id", "app_id"))
+
+    key_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    encrypted_secret: Mapped[bytes] = mapped_column(LargeBinary)
+    master_key_version: Mapped[int] = mapped_column(Integer)
     revoked_at: Mapped[datetime | None]
 
 

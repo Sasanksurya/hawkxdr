@@ -9,25 +9,31 @@ import secrets
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
+from hawkxdr.api.app import create_app
+from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import ApiKey, Event, EventKey, OutboxMessage
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings, DatabaseSettings
-from hawkxdr.tenants import service
+from hawkxdr.tenants import service, signing
 
 BACKEND = Path(__file__).resolve().parents[1]
 INIT_SCRIPT = BACKEND.parent / "deploy" / "postgres" / "init-roles.sh"
 DATABASE = "hawkxdr"
+MASTER_KEY = secrets.token_hex(32)
 
 
 @dataclass(frozen=True)
@@ -114,7 +120,44 @@ def database_settings(postgres: Postgres) -> DatabaseSettings:
 
 @pytest.fixture
 def api_settings(postgres: Postgres, redis_url: str) -> ApiSettings:
-    return ApiSettings(database_url=postgres.app_url, redis_url=redis_url)
+    return ApiSettings(
+        database_url=postgres.app_url, redis_url=redis_url, hawkxdr_master_key=MASTER_KEY
+    )
+
+
+@pytest.fixture
+def box() -> SecretBox:
+    return SecretBox(bytes.fromhex(MASTER_KEY), 1)
+
+
+@asynccontextmanager
+async def client_for(settings: ApiSettings) -> AsyncIterator[httpx.AsyncClient]:
+    """Yield an HTTP client wired to a started application."""
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
+
+
+@asynccontextmanager
+async def scratch_database(postgres: Postgres) -> AsyncIterator[str]:
+    """Create an empty database owned like the real one and yield its name."""
+    database = f"scratch_{uuid4().hex}"
+    admin = create_async_engine(postgres.superuser_url, isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as connection:
+            await connection.execute(text(f"CREATE DATABASE {database} OWNER hawkxdr_owner"))
+        superuser = create_async_engine(
+            postgres.url("postgres", postgres.superuser_password, database)
+        )
+        async with superuser.begin() as connection:
+            await connection.execute(text("ALTER SCHEMA public OWNER TO hawkxdr_owner"))
+            await connection.execute(text("GRANT USAGE ON SCHEMA public TO hawkxdr_app"))
+        await superuser.dispose()
+        yield database
+    finally:
+        await admin.dispose()
 
 
 @pytest.fixture
@@ -137,6 +180,7 @@ class Tenant:
     org_id: UUID
     app_id: UUID
     key: service.IssuedKey
+    secret: signing.IssuedSecret
 
 
 async def make_tenant(factory: SessionFactory) -> Tenant:
@@ -145,6 +189,8 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
     key = await service.issue_api_key(
         factory, org_id, app_id, "seed", ["events:write"], timedelta(days=30)
     )
+    box = SecretBox(bytes.fromhex(MASTER_KEY), 1)
+    secret = await signing.issue_signing_secret(factory, box, org_id, app_id)
     async with tenant_session(factory, org_id) as session:
         event_id = uuid4().hex
         session.add(Event(org_id=org_id, app_id=app_id, event_id=event_id, type="t", payload={}))
@@ -152,7 +198,7 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         session.add(OutboxMessage(org_id=org_id, topic="t", payload={}))
     async with tenant_session(factory, org_id) as session:
         assert await session.get(ApiKey, key.key_id) is not None
-    return Tenant(org_id=org_id, app_id=app_id, key=key)
+    return Tenant(org_id=org_id, app_id=app_id, key=key, secret=secret)
 
 
 @pytest.fixture
