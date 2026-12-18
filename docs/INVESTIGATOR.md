@@ -294,7 +294,7 @@ What is measured, all from the real graph, the real code rules and a real databa
    ```bash
    make eval-investigator-live EVAL_ARGS="--judge --judge-model llama-3.1-8b-instant"
    ```
-   The default investigator model is `llama-3.3-70b-versatile` (`INVESTIGATOR_GROQ_MODEL`, or
+   The default investigator model is `openai/gpt-oss-120b` (`INVESTIGATOR_GROQ_MODEL`, or
    `--model`). The judge model name is Groq's; check that it still exists.
 7. **Keep it.** To use a run as the regression baseline, copy its `.json` to
    `evals/investigator/baseline-live.json` and commit it. Later runs are compared with

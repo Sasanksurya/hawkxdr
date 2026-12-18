@@ -303,6 +303,13 @@ def settings(**values: Any) -> InvestigatorSettings:
     return InvestigatorSettings(**values)
 
 
+def test_the_default_groq_model_is_one_that_exists_on_groq(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("INVESTIGATOR_GROQ_MODEL", raising=False)
+    assert InvestigatorSettings().investigator_groq_model == "openai/gpt-oss-120b"
+
+
 def test_the_groq_provider_uses_the_fixed_host_and_a_named_variable() -> None:
     provider = build_provider(
         settings(investigator_provider="groq", investigator_groq_api_key_env="MY_GROQ"),

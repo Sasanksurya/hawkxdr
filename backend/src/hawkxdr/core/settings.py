@@ -136,7 +136,7 @@ class InvestigatorSettings(_EnvSettings):
     # ``fake`` makes no network call. ``groq`` and ``ollama`` send masked incident data out of
     # the platform, and only for organizations that were switched on.
     investigator_provider: Literal["fake", "groq", "ollama"] = "fake"
-    investigator_groq_model: str = Field(default="llama-3.3-70b-versatile", min_length=1)
+    investigator_groq_model: str = Field(default="openai/gpt-oss-120b", min_length=1)
     investigator_ollama_model: str = Field(default="llama3.1", min_length=1)
     # The NAME of the environment variable that holds the Groq key. Read once at start.
     investigator_groq_api_key_env: str = Field(
