@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from hawkxdr.alerts import destinations as alert_destinations
 from hawkxdr.alerts import payload as alert_payload
+from hawkxdr.alerts.pseudonyms import Pseudonymizer
 from hawkxdr.alerts.sender import Sender
 from hawkxdr.alerts.ssrf import DestinationRefused, Transport
 from hawkxdr.core.crypto import SecretBox
@@ -33,6 +34,7 @@ from hawkxdr.core.settings import (
     CryptoSettings,
     DatabaseSettings,
     EventBusSettings,
+    InvestigatorSettings,
     LoggingSettings,
     McpScanSettings,
     McpUpstreamSettings,
@@ -43,6 +45,8 @@ from hawkxdr.guard.base import Enforcement, FailMode, Severity, TenantGuardSetti
 from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.incidents import service as incidents
 from hawkxdr.incidents.base import Status
+from hawkxdr.investigator import service as investigation
+from hawkxdr.investigator.providers import FakeProvider
 from hawkxdr.mcp_gateway import events as mcp_events
 from hawkxdr.mcp_gateway import registry as mcp_registry
 from hawkxdr.mcp_gateway import tokens as agent_tokens
@@ -254,6 +258,34 @@ def incidents_ack(org_id: OrgId, incident_id: IncidentId, actor: Actor) -> None:
     """Acknowledge an open incident."""
     _run(lambda f: incidents.transition(f, org_id, incident_id, Status.ACKNOWLEDGED, actor))
     typer.echo(f"acknowledged: {incident_id}")
+
+
+@app.command()
+def investigate(org_id: OrgId, incident_id: IncidentId) -> None:
+    """Investigate an incident with the deterministic fake model and print the result.
+
+    The fake provider answers from the rule's name; it reads no evidence and makes no network
+    call. The report text in the output is untrusted and AI-generated.
+    """
+    crypto = _settings(CryptoSettings)
+    limits = _settings(InvestigatorSettings)
+    pseudonyms = Pseudonymizer(crypto.master_key)
+    typer.echo(
+        json.dumps(
+            _run(
+                lambda f: investigation.investigate(
+                    f, org_id, incident_id, FakeProvider(), pseudonyms, limits
+                )
+            ),
+            indent=2,
+        )
+    )
+
+
+@app.command()
+def investigation_show(org_id: OrgId, incident_id: IncidentId) -> None:
+    """Show the stored investigation results of an incident, newest first, as JSON."""
+    typer.echo(json.dumps(_run(lambda f: investigation.show(f, org_id, incident_id)), indent=2))
 
 
 @app.command()

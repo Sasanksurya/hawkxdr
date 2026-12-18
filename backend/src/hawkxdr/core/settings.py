@@ -121,6 +121,15 @@ class GatewayDenialSettings(_EnvSettings):
     mcp_denial_incident_window_seconds: int = Field(default=600, ge=10, le=86_400)
 
 
+class InvestigatorSettings(_EnvSettings):
+    """Limits of one AI investigation."""
+
+    # The investigator's whole input: header plus masked evidence. Rows beyond it are left out.
+    investigator_max_context_bytes: int = Field(default=16_384, ge=4096, le=65_536)
+    # A model that has not answered by then fails closed to a human.
+    investigator_model_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+
+
 class McpScanSettings(_EnvSettings):
     """The admin CLI's scan of MCP tool text with the guard policy."""
 
