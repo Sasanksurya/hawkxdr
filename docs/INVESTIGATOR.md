@@ -319,8 +319,6 @@ compares it with the committed `baseline.json`. That checks the harness, not any
 - **One label per case.** Acceptable sets are one person's judgment. The platform has no action
   that stops a login attack, so brute-force cases accept `monitor` or a person.
 - **Temperature 0 is not determinism** on a hosted model, which is why the clean repeat exists.
-- **Known input gap.** Capitalised tags (`owasp-llm:LLM01`) are dropped by the context builder
-  (see `docs/PROGRESS.md`), so the model never sees them; live numbers include that.
 - **Data leaves the machine.** The live eval sends the synthetic cases to Groq. They hold no real
   data. Running the investigator on real incidents is a separate, per-organization decision (see
   above).

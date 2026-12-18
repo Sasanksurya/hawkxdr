@@ -43,7 +43,7 @@ _ROW_FIELDS = frozenset(
         "tool",
     }
 )
-_TAG = re.compile(r"^[a-z0-9_.:-]{1,64}$")
+_TAG = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _RULE = re.compile(r"^[a-z0-9_.]{1,100}$")
 
 

@@ -380,3 +380,4 @@
 | **The gate's obeying model uses a tenant that is switched off**, so the worker cannot investigate the same incident first | Use tenant A | A race with the worker would make the check depend on timing. |
 | **The bad-token test builds a token that always differs** (flip the last character to another) | Retry the test | It was a test bug: the good token with its last character replaced by `0` is the good token 1 time in 16. |
 | **`evals/` is a top-level package** run with `PYTHONPATH` set (the Makefile and the workflow do); it is on the backend's pytest and mypy paths and in lint | A subpackage of `hawkxdr` | Evaluation code is not part of the platform and must not ship in its image. |
+| **The tag allowlist in the context accepts capitals** (`[A-Za-z0-9_.:-]`) | Leave it | Registry tags have capitals, so every real tag was being dropped. Still a closed character set, so a tag cannot carry a line break or text. |

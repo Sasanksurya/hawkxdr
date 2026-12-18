@@ -328,11 +328,9 @@ measured" only in part (see the first item below).
 - **A full live run may not fit in one day on a free tier.** About 86 investigator calls (and 50
   judge calls) and roughly 90 thousand input tokens. `make eval-investigator-cost` prints the
   count; the cache lets a stopped run resume the next day.
-- **`context._TAG` accepts lowercase only, so real tags (`owasp-llm:LLM01`, `atlas:AML.T0051`)
-  never reach the model.** Found while building the golden set (real tags have capitals). It is
-  a 5a defect outside this task, so it is not changed here; the eval inputs match what the
-  investigator really sends, so live numbers will include it. Fixing it changes model input and
-  therefore results.
+- **Fixed in 5c:** `context._TAG` accepted lowercase only, so real tags (`owasp-llm:LLM01`) never
+  reached the model (found while building the golden set). It now accepts capitals; a test covers
+  it. The model's input changed, so any live number is from the fixed input.
 - **Compose-database runs need a superuser URL** (to delete the runner's tenants). The default
   throw-away database needs only Docker.
 - **The gate's scripted obeying model runs in the API container** with `python -c`; it has no
