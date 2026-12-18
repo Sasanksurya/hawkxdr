@@ -24,6 +24,10 @@
   - [x] 3c Slack and generic webhook alerts (`hawkxdr-alerts`, `hawkxdr-admin alerts-*`, signed
     webhooks, SSRF guard, delivery records, two more gate checks; see `docs/ALERTS.md`)
 - [ ] 4 MCP gateway
+  - [x] 4a tool registry, per-app allowlist, pinned descriptions, `hawkxdr-admin mcp-*` (data
+    model and decision logic only)
+  - [ ] 4b gateway server and agent tokens
+  - [ ] 4c argument checks and incidents
 - [ ] 5 AI investigator + evals
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
@@ -159,3 +163,20 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - Evidence added by an escalation is not waited for: an escalation waits only if the incident
   is `pending`.
 - CI changes for 3c have not run on GitHub (not pushed).
+
+## Open after 4a
+- Nothing calls `decide` yet and nothing connects to a live MCP server: 4b builds the gateway
+  and agent tokens, 4c the argument checks and incidents. `mcp-sync` reads a JSON file.
+- Only the current content is stored. After a change the old text is gone and only its hashes
+  are in `mcp_tool_changes`, so `mcp-diff` cannot show the old text beside the new.
+- The scan is the guard's regex rules: it misses poisoning in other words, languages and
+  encodings. A clean scan is not a review. Approval is a human decision.
+- A scan that cannot run (OPA down) flags new or changed content `scan_failed` (fail closed) but
+  leaves unchanged tools as they were; `mcp-sync` and `mcp-rescan` then exit 1.
+- Approvals and blocks are self-declared (`--actor`) and not hash chained (6). The runtime role
+  can still change `mcp_tools`; the append-only log is the record.
+- A tool a server stops reporting stays pinned and approved. Only `mcp-server-remove` removes it.
+- `mcp_tool_changes` is never pruned (9).
+- Scans run one policy call per distinct text, 8 at a time, with `MCP_SCAN_TIMEOUT_SECONDS`
+  (default 2). Not measured against large registries.
+- CI changes for 4a have not run on GitHub (not pushed).

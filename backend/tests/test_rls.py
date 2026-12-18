@@ -18,8 +18,15 @@ from tests.conftest import Postgres, Tenant
 TABLES = sorted(Base.metadata.tables)
 # What the runtime role may not do at all, so that history cannot be rewritten or
 # settings removed without a record of it.
-NO_UPDATE = {"guard_settings_changes", "incident_items", "incident_evidence", "correlation_signals"}
+NO_UPDATE = {
+    "guard_settings_changes",
+    "incident_items",
+    "incident_evidence",
+    "correlation_signals",
+    "mcp_tool_changes",
+}
 NO_DELETE = {
+    "mcp_tool_changes",
     "alert_deliveries",
     "guard_settings_changes",
     "tenant_guard_settings",

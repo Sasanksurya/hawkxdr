@@ -404,3 +404,78 @@ class AlertDelivery(UuidPrimaryKey, Timestamps, Base):
     last_error: Mapped[str | None] = mapped_column(String(40))
     """A short code such as ``timeout``. Never a message: those can quote URLs."""
     sent_at: Mapped[datetime | None]
+
+
+class McpServer(UuidPrimaryKey, Timestamps, Base):
+    """An upstream MCP server one application may use."""
+
+    __tablename__ = "mcp_servers"
+    __table_args__ = (
+        _app_fk(),
+        UniqueConstraint("org_id", "id"),
+        UniqueConstraint("app_id", "name"),
+        {"comment": "Upstream MCP servers one application may use. Holds no URL or secret."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class McpTool(UuidPrimaryKey, Timestamps, Base):
+    """One tool a server offers, as pinned. Text and schema are untrusted data."""
+
+    __tablename__ = "mcp_tools"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "server_id"], ["mcp_servers.org_id", "mcp_servers.id"]),
+        UniqueConstraint("server_id", "name"),
+        Index(None, "org_id", "server_id"),
+        {
+            "comment": (
+                "Tools a server offers, as pinned. Content is untrusted data, never instructions."
+            )
+        },
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    server_id: Mapped[UUID]
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text)
+    description_hash: Mapped[str] = mapped_column(String(64))
+    input_schema: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    schema_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(14), server_default=text("'pending_review'"))
+    """``approved``, ``pending_review`` or ``blocked``. Only an admin sets ``approved``."""
+    flagged: Mapped[bool] = mapped_column(server_default=text("false"))
+    flag_rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    """Rules that flagged the content, or ``scan_failed``."""
+    other_rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    """Rules that matched but do not flag (personal data)."""
+    approved_by: Mapped[str | None] = mapped_column(String(200))
+    approved_at: Mapped[datetime | None]
+
+
+class McpToolChange(UuidPrimaryKey, Timestamps, Base):
+    """One change to a tool. Append-only; holds hashes and IDs, never text."""
+
+    __tablename__ = "mcp_tool_changes"
+    __table_args__ = (
+        Index(None, "org_id", "tool_id"),
+        {"comment": "Every change to a tool: hashes, statuses, rule IDs. Never the text."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    server_id: Mapped[UUID]
+    tool_id: Mapped[UUID]
+    tool_name: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(9))
+    old_description_hash: Mapped[str | None] = mapped_column(String(64))
+    new_description_hash: Mapped[str | None] = mapped_column(String(64))
+    old_schema_hash: Mapped[str | None] = mapped_column(String(64))
+    new_schema_hash: Mapped[str | None] = mapped_column(String(64))
+    old_status: Mapped[str | None] = mapped_column(String(14))
+    new_status: Mapped[str | None] = mapped_column(String(14))
+    flag_rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    other_rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    actor: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -43,6 +43,9 @@ from hawkxdr.core.db.models import (
     IncidentEvidence,
     IncidentItem,
     IncidentRecord,
+    McpServer,
+    McpTool,
+    McpToolChange,
     OutboxMessage,
     TenantGuardSettingsRecord,
 )
@@ -413,6 +416,32 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         reference = {"org_id": org_id, "rule_id": "seed", "item_type": "event", "label": "t"}
         session.add(
             IncidentItem(incident_id=incident_id, item_id=uuid4(), seen_at=seen_at, **reference)
+        )
+        server_id = uuid4()
+        session.add(McpServer(id=server_id, org_id=org_id, app_id=app_id, name="seed"))
+        await session.flush()
+        tool_id = uuid4()
+        session.add(
+            McpTool(
+                id=tool_id,
+                org_id=org_id,
+                server_id=server_id,
+                name="seed",
+                description="seed",
+                description_hash="0" * 64,
+                input_schema={},
+                schema_hash="0" * 64,
+            )
+        )
+        session.add(
+            McpToolChange(
+                org_id=org_id,
+                server_id=server_id,
+                tool_id=tool_id,
+                tool_name="seed",
+                kind="added",
+                actor="seed",
+            )
         )
         # Disabled, so no test of alerts sends to it.
         session.add(

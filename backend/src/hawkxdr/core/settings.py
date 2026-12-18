@@ -113,6 +113,14 @@ class GuardSettings(_EnvSettings):
         return self
 
 
+class McpScanSettings(_EnvSettings):
+    """The admin CLI's scan of MCP tool text with the guard policy."""
+
+    opa_url: AnyHttpUrl
+    # A scan reads up to 64 KB, far more than a guard check, so it gets longer than one.
+    mcp_scan_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+
 class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings, GuardSettings):
     """Settings for the HTTP API process."""
 
