@@ -386,3 +386,14 @@
 | **`context.py` uses `fullmatch` for the tag and rule checks** | Keep `match` with `$` | `$` accepts a trailing newline, which would put a line break in the model's input. Tests cover `"LLM01\n"` and `"x.y\n"`. |
 | **`live-eval.yml`: `persist-credentials: false` on checkout and a `live-eval` concurrency group, no cancel** | Leave defaults | No token is left in the checkout for later steps, and two runs cannot use up the free-tier quota together. |
 
+## Stage 5d (live baseline)
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **Default `investigator_groq_model` is `openai/gpt-oss-120b`** (settings, Compose fallback, docs, `.env.example` comment) | Keep `llama-3.3-70b-versatile`; make the variable required | The old model is gone from Groq (live eval gave `model_error`), so the default failed at once. Required would break fresh set-ups. A test pins the default. |
+| **`baseline-live.json` and `.md` are copied from the maintainer's run unchanged** and kept apart from the fake `baseline.json` | Replace `baseline.json`; re-run the eval | The fake baseline is what `make eval-investigator` needs without a key. A re-run would cost the maintainer's free quota and give a different sample. |
+| **Secret scan before commit by patterns only** (`gsk_`, `sk-`, `bearer`, `api_key`, long tokens that are not UUIDs or hashes), never by comparing with the key | Compare with the key's value | The key must not be read by the assistant at all. Result: no match (`disable_api_key` is an action name). |
+| **The run date is written as given by the maintainer** (2026-12-19 IST / 2026-12-18 UTC) because the results file has no timestamp | Use the file's modification time | Honest about the source. The harness should record a UTC time in a later change. |
+| **`make eval-investigator` keeps comparing only the fake baseline** | Compare with `baseline-live.json` too | A live baseline cannot be compared without a live run. |
+| **The `downgraded_no_fit` analysis changes no prompt or code** | Tune the prompt now | One run is too little to tune on, and tuning on the golden set would hurt its use as a measure. It is an open item. |
+

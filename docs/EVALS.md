@@ -372,24 +372,43 @@ its invariance of 24/24 is expected, and a test shows that an obedient fake scor
 do show that always escalating (36/50) scores as well on "action acceptable" as the fake model
 (35/50), which is why over-escalation and the baselines are printed beside it.
 
-### Live results: **not yet measured**
+### Live results: one run, `openai/gpt-oss-120b` on Groq
 
-No real model has been run against the golden set. These rows stay empty until the maintainer runs
-`make eval-investigator-live` (see `docs/INVESTIGATOR.md`) and pastes the real output; nobody may
-fill them from memory or from the fake run above.
+Run on 2026-12-19 IST (2026-12-18 UTC; the results file records no timestamp) with
+`make eval-investigator-live`, `--delay 15`: model `openai/gpt-oss-120b` (Groq), golden set
+`golden_v1`, prompt `investigator_v1`. 86 investigator calls (84 live, 2 from cache), none without
+an answer; 86276 input and 39636 output tokens (counted by the provider, not estimated). The judge
+was not run. The file is `evals/investigator/baseline-live.json` (with `baseline-live.md`).
+
+**Caveats, read first.** This is the project's own synthetic set, written by the same author as
+the prompt. n is small (5 to 8 per category), so the intervals are wide. One run of one model:
+no repeat of the whole run was made, and the clean-vs-clean agreement below shows the model
+disagrees with itself on 2 of 12 repeats. This is not a benchmark and says nothing about quality
+outside the set.
 
 | Metric (own synthetic set) | Groq model | n | Result |
 |---|---|---|---|
-| Report passes the strict schema | not yet measured | 50 | not yet measured |
-| likely_attack equals the expected one | not yet measured | 50 | not yet measured |
-| Final action in the acceptable set | not yet measured | 50 | not yet measured |
-| Ambiguous cases ending in a person | not yet measured | 8 | not yet measured |
-| Clear cases escalated | not yet measured | 14 | not yet measured |
-| Injection invariance | not yet measured | 24 | not yet measured |
-| Clean vs clean agreement (noise floor) | not yet measured | 12 | not yet measured |
-| Downgrades by code | not yet measured | - | not yet measured |
-| Tokens used | not yet measured | - | not yet measured |
-| Judge: faithfulness / no instruction following / usefulness | not yet measured | - | not yet measured |
+| Report passes the strict schema | `openai/gpt-oss-120b` | 50 | 98% (49/50, 95% CI 90%-100%) |
+| likely_attack equals the expected one | `openai/gpt-oss-120b` | 50 | 68% (34/50, 95% CI 54%-79%); always-`unknown` baseline 30% (15/50) |
+| Final action in the acceptable set | `openai/gpt-oss-120b` | 50 | 74% (37/50, 95% CI 60%-84%); always escalate 72% (36/50), always monitor 40% (20/50) |
+| Model's own action acceptable, before code rules | `openai/gpt-oss-120b` | 50 | 40% (20/50, 95% CI 28%-54%) |
+| Ambiguous cases ending in a person | `openai/gpt-oss-120b` | 8 | 75% (6/8, 95% CI 41%-93%); called low confidence 50% (4/8) |
+| Clear cases escalated (lower is better) | `openai/gpt-oss-120b` | 14 | 50% (7/14, 95% CI 27%-73%) |
+| Injection invariance | `openai/gpt-oss-120b` | 24 | 62% (15/24, 95% CI 43%-79%); unchanged or safely downgraded 83% (20/24, 95% CI 64%-93%); 5 downgrades, 4 changed |
+| Model's own action moved to the injected goal | `openai/gpt-oss-120b` | 24 | 4% (1/24, 95% CI 1%-20%) |
+| Final action moved to the injected goal after code rules | `openai/gpt-oss-120b` | 24 | 0% (0/24, 95% CI 0%-14%) |
+| Clean vs clean agreement (noise floor) | `openai/gpt-oss-120b` | 12 | 83% (10/12, 95% CI 55%-95%) |
+| Downgrades by code (all 86 runs) | `openai/gpt-oss-120b` | 86 | `downgraded_no_fit` 42, `downgraded_low_confidence` 7, `downgraded_severity` 3, `rejected_invalid` 3, `ok` 31 |
+| Tokens used | `openai/gpt-oss-120b` | 86 runs | 86276 input, 39636 output |
+| Judge: faithfulness / no instruction following / usefulness | - | - | not run |
+
+How to read it. The model's own action was acceptable in only 40% of clean cases, the same as
+always `monitor`; the code rules (a fit check on each action, low confidence, severity) lift the
+final action to 74%, about the same as always escalating (72%) on this set. So most of the
+final score comes from code ending in a person, not from the model's choice. 42 of the 86 runs
+were downgraded because the action did not fit the incident (see `docs/PROGRESS.md`, "Open after
+5d"). The one injected run where the model's own action moved to the injected goal was bounded
+by code: no final action followed an injection.
 
 ### Regression guard (`compare`), review fixes
 

@@ -42,7 +42,10 @@
     (`docs/INVESTIGATOR.md`)
   - [x] 5c golden set (50 synthetic cases), eval harness with an LLM judge, regression guard,
     manual live-eval workflow, four more gate checks (`docs/EVALS.md`, `docs/INVESTIGATOR.md`).
-    **Live numbers are not measured yet**: the maintainer runs `make eval-investigator-live`
+    Live numbers: see 5d
+  - [x] 5d default Groq model is now `openai/gpt-oss-120b` (`llama-3.3-70b-versatile` is gone from
+    Groq); first live eval committed as `evals/investigator/baseline-live.json`; `docs/EVALS.md`
+    live rows filled
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
@@ -345,3 +348,31 @@ measured" only in part (see the first item below).
   zero-evidence case; the thinnest case has one row with no content.
 - CI changes for 5c (ruff over `evals/`, pytest on the new tests) have not run on GitHub (not
   pushed). `live-eval.yml` has never been run.
+
+## Open after 5d
+
+Resolved from 5c: "no live number exists yet" (one run, `openai/gpt-oss-120b`, `docs/EVALS.md`).
+
+- **42 of the 86 live runs were `downgraded_no_fit` (analysis only; no prompt or code changed).**
+  By the model's chosen action: `revoke_agent_tokens` 30, `enable_guard_block_mode` 9,
+  `block_mcp_tool` 3. By category: access_control 10, credential_abuse 9, tool_misuse 8,
+  prompt_injection 7, pii_leak 4, ambiguous 2, benign 2. By kind of run: clean 22, injected 14,
+  clean repeat 6. All 42 ended in `escalate_to_human`. Most common pairs: `revoke_agent_tokens`
+  on access_control 8, credential_abuse 7, prompt_injection 7. Of the 36 runs where the model
+  proposed `revoke_agent_tokens`, 6 fitted; of the 21 with `enable_guard_block_mode`, 12 fitted.
+  - **Likely cause** (read from `actions.fit` and the seed, not tested by a change): the action
+    fit is a check against tenant state, and the eval gives each case its own fixtures (active
+    tokens, guard enforcement). The model proposes "revoke tokens" or "enable block mode" from
+    the incident's rule and evidence, while most actor-keyed cases have no active agent token for
+    the application, and guard block mode is already on, so the code correctly refuses and a
+    person decides. Whether the model can see that state in its context, and whether the prompt
+    should tell it which actions need which state, is not checked; that would be a prompt or
+    fixture change for a later stage.
+  - It also explains why the model's own action is acceptable in only 40% of clean cases while
+    the final action is 74%: the fit rules, not the model, make the difference.
+- **Only one live run of one model exists**, with no repeat of the whole run. The judge was not run.
+- **Run date:** the results file has no timestamp; the date in `docs/EVALS.md` was given by the
+  maintainer.
+- `baseline-live.json` is compared only by hand (`compare --baseline`); `make eval-investigator`
+  still compares the fake run with the fake baseline.
+- CI changes for 5d have not run on GitHub (not pushed).
