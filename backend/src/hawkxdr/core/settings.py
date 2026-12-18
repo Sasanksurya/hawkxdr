@@ -121,7 +121,25 @@ class McpScanSettings(_EnvSettings):
     mcp_scan_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
 
-class ApiSettings(DatabaseSettings, CryptoSettings, EventBusSettings, GuardSettings):
+class AgentTokenSettings(_EnvSettings):
+    """How long agent tokens live and how many an application may hold."""
+
+    agent_token_default_ttl_seconds: int = Field(default=900, ge=30, le=86_400)
+    # A request for a longer life is refused, not shortened.
+    agent_token_max_ttl_seconds: int = Field(default=3600, ge=30, le=86_400)
+    # Unexpired, unrevoked tokens per application; the next issue gets 429.
+    agent_token_max_active_per_app: int = Field(default=100, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def _default_within_max(self) -> Self:
+        if self.agent_token_default_ttl_seconds > self.agent_token_max_ttl_seconds:
+            raise ValueError("AGENT_TOKEN_DEFAULT_TTL_SECONDS must not exceed the maximum")
+        return self
+
+
+class ApiSettings(
+    DatabaseSettings, CryptoSettings, EventBusSettings, GuardSettings, AgentTokenSettings
+):
     """Settings for the HTTP API process."""
 
     api_host: str = "127.0.0.1"
@@ -248,3 +266,40 @@ class AlertSettings(WorkerSettings, CryptoSettings, AlertSendSettings):
                 "ALERTS_TOTAL_TIMEOUT_SECONDS must be 3 or more below the handler timeout"
             )
         return self
+
+
+class McpUpstreamSettings(_EnvSettings):
+    """How the gateway and the admin CLI reach upstream MCP servers."""
+
+    # Off in production. On, it allows http and loopback or private addresses, for local
+    # upstreams. Cloud metadata and link-local addresses stay blocked.
+    mcp_allow_insecure_upstreams: bool = False
+    mcp_upstream_connect_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    # One whole exchange with an upstream: every request of a call, and the answer.
+    mcp_upstream_total_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    # A longer response is an error, never cut and passed on.
+    mcp_upstream_max_response_bytes: int = Field(default=1_048_576, ge=1_024, le=16_777_216)
+
+    @model_validator(mode="after")
+    def _connect_fits_in_total(self) -> Self:
+        if self.mcp_upstream_connect_timeout_seconds > self.mcp_upstream_total_timeout_seconds:
+            raise ValueError("MCP_UPSTREAM_CONNECT_TIMEOUT_SECONDS must not exceed the total")
+        return self
+
+
+class McpGatewaySettings(
+    DatabaseSettings, CryptoSettings, McpUpstreamSettings, McpScanSettings, AgentTokenSettings
+):
+    """Settings for the MCP gateway process. ``DATABASE_URL`` uses the ``hawkxdr_app`` role."""
+
+    mcp_gateway_host: str = "127.0.0.1"
+    mcp_gateway_port: int = Field(default=8100, ge=1, le=65535)
+    # How long the upstream's descriptions and schemas, as last read, are trusted to match
+    # the pins. This is the longest an upstream change can go unseen on the call path.
+    mcp_pin_check_ttl_seconds: float = Field(default=30.0, gt=0, le=3600)
+    # Larger requests are refused before anything reads them.
+    mcp_gateway_max_body_bytes: int = Field(default=1_048_576, ge=1_024)
+    # Calls running at once for one token, per gateway process.
+    mcp_gateway_max_concurrent_per_token: int = Field(default=8, ge=1, le=1000)
+    # A token's last_used_at is written at most this often.
+    mcp_gateway_last_used_interval_seconds: float = Field(default=60.0, gt=0)

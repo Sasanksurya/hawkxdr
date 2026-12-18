@@ -66,6 +66,9 @@ async def add_server(factory: SessionFactory, org_id: UUID, app_id: UUID, name: 
     """Register a server for one application and return its ID."""
     if SERVER_NAME.fullmatch(name) is None:
         raise TenantError("server name must match [A-Za-z0-9_.-]{1,100} (ASCII only)")
+    # The gateway names a tool "<server>__<tool>" and splits on the first "__".
+    if "__" in name or name.endswith("_"):
+        raise TenantError('server name must not contain "__" or end in "_"')
     server_id = uuid4()
     try:
         async with tenant_session(factory, org_id) as session:
@@ -88,6 +91,9 @@ async def list_servers(factory: SessionFactory, org_id: UUID) -> list[dict[str, 
             "id": str(server.id),
             "app_id": str(server.app_id),
             "name": server.name,
+            # The host alone: the path and the auth value are secrets.
+            "host": server.url_host,
+            "has_auth_header": server.auth_ciphertext is not None,
             "tools": sum(1 for server_id, _ in tools if server_id == server.id),
             "approved": sum(
                 1 for server_id, status in tools if server_id == server.id and status == "approved"
