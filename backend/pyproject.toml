@@ -11,6 +11,7 @@ dependencies = [
     "en-core-web-sm",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
+    "mcp>=1.0",
     "opentelemetry-exporter-otlp-proto-http>=1.46.1",
     "opentelemetry-instrumentation-fastapi>=0.67b1",
     "opentelemetry-instrumentation-redis>=0.67b1",
@@ -28,6 +29,7 @@ dependencies = [
 
 [project.scripts]
 hawkxdr-admin = "hawkxdr.tenants.cli:app"
+hawkxdr-mcp-gateway = "hawkxdr.mcp_gateway.__main__:main"
 hawkxdr-alerts = "hawkxdr.alerts.__main__:main"
 hawkxdr-relay = "hawkxdr.event_bus.__main__:main"
 hawkxdr-worker = "hawkxdr.workers.__main__:main"

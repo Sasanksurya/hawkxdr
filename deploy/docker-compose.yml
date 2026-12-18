@@ -147,6 +147,9 @@ services:
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
       GUARD_MAX_CONTENT_BYTES: ${GUARD_MAX_CONTENT_BYTES:-32768}
       GUARD_MAX_BODY_BYTES: ${GUARD_MAX_BODY_BYTES:-262144}
+      AGENT_TOKEN_DEFAULT_TTL_SECONDS: ${AGENT_TOKEN_DEFAULT_TTL_SECONDS:-900}
+      AGENT_TOKEN_MAX_TTL_SECONDS: ${AGENT_TOKEN_MAX_TTL_SECONDS:-3600}
+      AGENT_TOKEN_MAX_ACTIVE_PER_APP: ${AGENT_TOKEN_MAX_ACTIVE_PER_APP:-100}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "127.0.0.1:8000:8000"
@@ -227,6 +230,55 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # The MCP gateway: agents connect here with an agent token, and it forwards approved tool
+  # calls to the upstream servers. Stateless, so it can be scaled. The admin CLI is also run
+  # in this container for upstream commands, because the container may reach upstreams.
+  mcp-gateway:
+    <<: *app-image
+    command: ["hawkxdr-mcp-gateway"]
+    extra_hosts:
+      # Lets `make gate` reach its local upstream. Nothing uses it unless a server does.
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *tracing
+      DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
+      HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
+      HAWKXDR_MASTER_KEY_VERSION: ${HAWKXDR_MASTER_KEY_VERSION:-1}
+      OPA_URL: http://opa:8181
+      MCP_SCAN_TIMEOUT_SECONDS: ${MCP_SCAN_TIMEOUT_SECONDS:-2}
+      MCP_GATEWAY_HOST: 0.0.0.0
+      MCP_GATEWAY_PORT: 8100
+      # Off. Only the gate turns it on, for its local upstream, and turns it off again.
+      MCP_ALLOW_INSECURE_UPSTREAMS: ${MCP_ALLOW_INSECURE_UPSTREAMS:-false}
+      MCP_UPSTREAM_CONNECT_TIMEOUT_SECONDS: ${MCP_UPSTREAM_CONNECT_TIMEOUT_SECONDS:-3}
+      MCP_UPSTREAM_TOTAL_TIMEOUT_SECONDS: ${MCP_UPSTREAM_TOTAL_TIMEOUT_SECONDS:-15}
+      MCP_UPSTREAM_MAX_RESPONSE_BYTES: ${MCP_UPSTREAM_MAX_RESPONSE_BYTES:-1048576}
+      MCP_PIN_CHECK_TTL_SECONDS: ${MCP_PIN_CHECK_TTL_SECONDS:-30}
+      MCP_GATEWAY_MAX_BODY_BYTES: ${MCP_GATEWAY_MAX_BODY_BYTES:-1048576}
+      MCP_GATEWAY_MAX_CONCURRENT_PER_TOKEN: ${MCP_GATEWAY_MAX_CONCURRENT_PER_TOKEN:-8}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:8100:8100"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=2)
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opa:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully

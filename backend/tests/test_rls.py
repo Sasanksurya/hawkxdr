@@ -25,7 +25,10 @@ NO_UPDATE = {
     "correlation_signals",
     "mcp_tool_changes",
 }
+# Tables where only these columns may be updated, whatever the row.
+UPDATE_ONLY = {"agent_tokens": "revoked_at"}
 NO_DELETE = {
+    "agent_tokens",
     "mcp_tool_changes",
     "alert_deliveries",
     "guard_settings_changes",
@@ -63,12 +66,13 @@ async def test_cannot_update_or_delete_other_tenant(
     victim = {"org": other_tenant.org_id}
     async with tenant_session(factory, tenant.org_id) as session:
         if table not in NO_UPDATE:
-            update = f"UPDATE {table} SET updated_at = now() {where} RETURNING 1"
+            column = UPDATE_ONLY.get(table, "updated_at")
+            update = f"UPDATE {table} SET {column} = now() {where} RETURNING 1"
             assert (await session.execute(text(update), victim)).all() == []
         if table not in NO_DELETE:
             delete = f"DELETE FROM {table} {where} RETURNING 1"
             assert (await session.execute(text(delete), victim)).all() == []
-    if table in NO_UPDATE:
+    if table in NO_UPDATE or table in UPDATE_ONLY:
         await assert_refused(factory, tenant.org_id, f"UPDATE {table} SET org_id = org_id")
     if table in NO_DELETE:
         await assert_refused(factory, tenant.org_id, f"DELETE FROM {table}")
@@ -80,7 +84,7 @@ async def test_cannot_update_or_delete_other_tenant(
 async def test_cannot_move_own_rows_to_other_tenant(
     factory: SessionFactory, tenant: Tenant, other_tenant: Tenant, table: str
 ) -> None:
-    refusal = "permission denied" if table in NO_UPDATE else "row-level security"
+    refusal = "permission denied" if table in NO_UPDATE | set(UPDATE_ONLY) else "row-level security"
     with pytest.raises(DBAPIError, match=refusal):
         async with tenant_session(factory, tenant.org_id) as session:
             await session.execute(
@@ -261,7 +265,10 @@ async def test_relay_role_cannot_touch_other_tables(
 ) -> None:
     async with relay_engine.connect() as connection:
         with pytest.raises(DBAPIError, match="permission denied"):
-            await connection.execute(text(statement.format(table=table)))
+            column = UPDATE_ONLY.get(table, "updated_at")
+            await connection.execute(
+                text(statement.format(table=table).replace("updated_at", column))
+            )
 
 
 @pytest.mark.parametrize(

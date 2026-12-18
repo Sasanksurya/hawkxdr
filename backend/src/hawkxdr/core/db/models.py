@@ -414,12 +414,18 @@ class McpServer(UuidPrimaryKey, Timestamps, Base):
         _app_fk(),
         UniqueConstraint("org_id", "id"),
         UniqueConstraint("app_id", "name"),
-        {"comment": "Upstream MCP servers one application may use. Holds no URL or secret."},
+        {"comment": "Upstream MCP servers one application may use. URL and auth value encrypted."},
     )
 
     org_id: Mapped[UUID] = _org_fk()
     app_id: Mapped[UUID]
     name: Mapped[str] = mapped_column(String(100))
+    url_host: Mapped[str | None] = mapped_column(String(255))
+    """The host alone, in the clear, so listings never show the path."""
+    url_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    auth_header_name: Mapped[str | None] = mapped_column(String(64))
+    auth_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    master_key_version: Mapped[int | None] = mapped_column(Integer)
 
 
 class McpTool(UuidPrimaryKey, Timestamps, Base):
@@ -478,4 +484,28 @@ class McpToolChange(UuidPrimaryKey, Timestamps, Base):
     flag_rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
     other_rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
     actor: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AgentToken(UuidPrimaryKey, Base):
+    """A short-lived credential for the MCP gateway. Only its hash is stored."""
+
+    __tablename__ = "agent_tokens"
+    __table_args__ = (
+        _app_fk(),
+        UniqueConstraint("token_hash"),
+        Index(None, "org_id", "app_id"),
+        {"comment": "Agent tokens. Only a hash is stored. Rows are never deleted."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    tools: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    """``<server>__<tool>`` pairs."""
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime | None]
+    created_by: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

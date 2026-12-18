@@ -19,7 +19,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.instrumentation.sqlalchemy.engine import EngineTracer
-from opentelemetry.metrics import Counter, NoOpMeter
+from opentelemetry.metrics import Counter, Histogram, NoOpMeter
 from opentelemetry.propagators.textmap import (
     CarrierT,
     Getter,
@@ -60,6 +60,10 @@ ALLOWED_ATTRIBUTES = frozenset(
         "hawkxdr.incident_id",
         "hawkxdr.alert_kind",
         "hawkxdr.alert_result",
+        "hawkxdr.mcp.server",
+        "hawkxdr.mcp.tool",
+        "hawkxdr.mcp.decision_reason",
+        "hawkxdr.mcp.result_error",
         "http.method",
         "http.request.method",
         "http.route",
@@ -201,6 +205,15 @@ def counter(name: str, description: str) -> Counter:
     if _meter_provider is None:
         return NoOpMeter(_SCOPE).create_counter(name, description=description)
     return _meter_provider.get_meter(_SCOPE).create_counter(name, description=description)
+
+
+def histogram(name: str, description: str, unit: str = "") -> Histogram:
+    """Return a histogram. It does nothing while metrics are off."""
+    if _meter_provider is None:
+        return NoOpMeter(_SCOPE).create_histogram(name, unit=unit, description=description)
+    return _meter_provider.get_meter(_SCOPE).create_histogram(
+        name, unit=unit, description=description
+    )
 
 
 def tracer() -> trace.Tracer:

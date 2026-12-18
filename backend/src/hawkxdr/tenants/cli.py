@@ -35,6 +35,7 @@ from hawkxdr.core.settings import (
     EventBusSettings,
     LoggingSettings,
     McpScanSettings,
+    McpUpstreamSettings,
     MigrationSettings,
 )
 from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
@@ -43,6 +44,8 @@ from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.incidents import service as incidents
 from hawkxdr.incidents.base import Status
 from hawkxdr.mcp_gateway import registry as mcp_registry
+from hawkxdr.mcp_gateway import tokens as agent_tokens
+from hawkxdr.mcp_gateway import upstream as mcp_upstream
 from hawkxdr.mcp_gateway.content import MAX_FILE_BYTES, InvalidToolError, ToolContent, parse_tools
 from hawkxdr.mcp_gateway.scan import Scanner
 from hawkxdr.tenants import guard_settings, service, signing
@@ -614,3 +617,125 @@ def mcp_block(org_id: OrgId, tool_id: ToolId, actor: Actor) -> None:
     """Block a tool."""
     _run(lambda f: mcp_registry.block(f, org_id, tool_id, actor))
     typer.echo(f"blocked: {tool_id}")
+
+
+def _upstream_client() -> mcp_upstream.UpstreamClient:
+    settings = _settings(McpUpstreamSettings)
+    return mcp_upstream.UpstreamClient(
+        mcp_upstream.UpstreamPolicy(
+            allow_insecure=settings.mcp_allow_insecure_upstreams,
+            connect_timeout=settings.mcp_upstream_connect_timeout_seconds,
+            total_timeout=settings.mcp_upstream_total_timeout_seconds,
+            max_response_bytes=settings.mcp_upstream_max_response_bytes,
+        )
+    )
+
+
+def _read_line(label: str, from_stdin: bool, env_name: str | None, flag: str) -> str:
+    """Read one secret from the next line of stdin, or from the variable ``env_name``.
+
+    Never from an argument: arguments show in process listings and shell history.
+    """
+    if from_stdin == (env_name is not None):
+        typer.echo(f"error: give exactly one of --{flag}-stdin and --{flag}-env", err=True)
+        raise typer.Exit(code=2)
+    if env_name is not None:
+        value = os.environ.get(env_name, "").strip()
+    elif sys.stdin.isatty():
+        value = str(typer.prompt(label, hide_input=True)).strip()
+    else:
+        value = sys.stdin.readline().strip()
+    if not value:
+        typer.echo(f"error: no value for {label}", err=True)
+        raise typer.Exit(code=2)
+    return value
+
+
+@app.command()
+def mcp_server_connect(
+    org_id: OrgId,
+    server_id: ServerId,
+    url_stdin: UrlStdin = False,
+    url_env: UrlEnv = None,
+    auth_header: Annotated[
+        str | None, typer.Option(help="Name of a header that carries the upstream's credential.")
+    ] = None,
+    auth_value_stdin: Annotated[
+        bool, typer.Option("--auth-value-stdin", help="Read the header value from stdin.")
+    ] = False,
+    auth_value_env: Annotated[
+        str | None,
+        typer.Option("--auth-value-env", help="Name of the variable that holds the header value."),
+    ] = None,
+) -> None:
+    """Set a server's upstream URL, and optionally an auth header, encrypted. Shows the host only.
+
+    With both read from stdin, the URL is the first line and the header value the second.
+    """
+    url = _read_line("Upstream URL", url_stdin, url_env, "url")
+    value: str | None = None
+    if auth_header is not None:
+        value = _read_line("Auth header value", auth_value_stdin, auth_value_env, "auth-value")
+    elif auth_value_stdin or auth_value_env is not None:
+        typer.echo("error: --auth-header is needed with an auth value", err=True)
+        raise typer.Exit(code=2)
+    client = _upstream_client()
+    try:
+        target = client.check(url)
+    except DestinationRefused as refused:
+        typer.echo(f"error: upstream refused: {refused.code}", err=True)
+        raise typer.Exit(code=1) from None
+    box = _secret_box()
+    _run(
+        lambda f: mcp_upstream.set_connection(
+            f,
+            box,
+            org_id,
+            server_id,
+            url=url,
+            target=target,
+            header_name=auth_header,
+            header_value=value,
+        )
+    )
+    log.info("mcp_server_connected", org_id=str(org_id), server_id=str(server_id))
+    typer.echo(f"host: {target.host}")
+
+
+@app.command()
+def mcp_sync_live(org_id: OrgId, server_id: ServerId, actor: Actor) -> None:
+    """Read a server's tools from the upstream and pin them, as mcp-sync does for a file.
+
+    If the upstream cannot be reached or its answer is refused, nothing changes.
+    """
+    client = _upstream_client()
+    box = _secret_box()
+
+    async def fetch(factory: SessionFactory) -> list[ToolContent]:
+        connection = await mcp_upstream.load_connection(factory, box, org_id, server_id)
+        return await client.list_tools(connection)
+
+    try:
+        tools = _run(fetch)
+    except mcp_upstream.UpstreamError as failed:
+        typer.echo(f"error: upstream not read: {failed.code}", err=True)
+        raise typer.Exit(code=1) from None
+    _print_sync(_scan(lambda f, s: mcp_registry.sync_tools(f, s, org_id, server_id, tools, actor)))
+
+
+@app.command()
+def agent_token_list(org_id: OrgId, app_id: Annotated[UUID | None, typer.Option()] = None) -> None:
+    """List agent tokens, one JSON object per line: prefix, tools and state, never a token."""
+    for row in _run(lambda f: agent_tokens.list_tokens(f, org_id, app_id)):
+        typer.echo(json.dumps(row))
+
+
+@app.command()
+def agent_token_revoke(
+    org_id: OrgId,
+    token_id: Annotated[UUID, typer.Option("--token-id", help="Agent token ID.")],
+    actor: Actor,
+) -> None:
+    """Revoke an agent token. It stops working on its next use."""
+    _run(lambda f: agent_tokens.revoke(f, org_id, token_id, actor))
+    typer.echo(f"revoked: {token_id}")

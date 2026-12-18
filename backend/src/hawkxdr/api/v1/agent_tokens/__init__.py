@@ -1,0 +1,1 @@
+"""Agent token issue endpoint."""

@@ -31,6 +31,7 @@ from hawkxdr.api.app import create_app
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import (
+    AgentToken,
     AlertDelivery,
     AlertDestination,
     ApiKey,
@@ -441,6 +442,17 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 tool_name="seed",
                 kind="added",
                 actor="seed",
+            )
+        )
+        session.add(
+            AgentToken(
+                org_id=org_id,
+                app_id=app_id,
+                token_prefix="seed",
+                token_hash=uuid4().hex + uuid4().hex,
+                tools=["seed__seed"],
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                created_by="seed",
             )
         )
         # Disabled, so no test of alerts sends to it.

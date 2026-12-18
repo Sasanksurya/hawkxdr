@@ -215,3 +215,42 @@ detection rates or performance numbers.
 - `make gate`: 20 of 20 pass, as before (4a adds no gate check: nothing runs it yet).
 - Not measured: how many real poisoned tool descriptions the rules catch, scan latency, and
   behaviour with many servers.
+
+## MCP gateway (stage 4b)
+
+Measured 2026-12-18 on the development machine; these are test, gate and request counts, not
+detection rates or latency.
+
+- `tests/test_mcp_gateway.py`: 160 tests, all pass, against real Postgres, a real OPA and a
+  local upstream MCP server built with the MCP SDK. They cover token storage (hash only),
+  expiry, revoke, the lifetime and the per-application cap (ten parallel issues give exactly
+  the cap), the scope-subset rule, ambiguous server names (code and database), forbidden header
+  names, the SSRF rules, a resolver that changes its answer between two requests, one
+  connection per request, redirects, timeouts and oversized responses, live sync (including
+  failure changing nothing), the listing showing only allowed pinned tools, a block applying
+  to the next call, out-of-scope calls, rug-pulls (description and schema), the cache window,
+  failing closed, the real HTTP server (stateless, identical 401s), the issue endpoint, the CLI,
+  and canary values absent from logs, stdout, exceptions and spans.
+- `pytest` (backend): 852 passed (684 before). 160 are in the new file; the row-level security
+  tests now also cover `agent_tokens` (8 more cases, with its column-only `UPDATE` grant).
+  One full run took 13 minutes 21 seconds.
+- `make policy`: 101/101 Rego tests pass (no policy changed).
+- `make gate`: **25 of 25** pass (20 before; the last five are the gateway's: an upstream
+  connected, pinned, approved and a token issued and stored as a hash; an in-scope call that
+  works with a listing of only the pinned tool; an out-of-scope call denied with the upstream
+  never called; a changed description blocked on the call path; a revoked token refused like
+  an unknown one).
+- Upstream HTTP requests, each on its own connection, counted against the local upstream (the
+  gateway's cache is cold for the first call and warm for the second):
+
+  | Operation | Upstream requests |
+  |---|---|
+  | Listing an upstream's tools (`mcp-sync-live`, or a pin check) | 2 |
+  | First call for a server (pin check, then the call) | 4 |
+  | A call inside `MCP_PIN_CHECK_TTL_SECONDS` | 2 |
+  | `tools/list` through the gateway | 0 |
+
+- Not measured: gateway latency or throughput, the cost of a connection per request against a
+  remote `https` upstream, behaviour with many tokens or servers, and how many real rug-pulls
+  the hash comparison sees (it sees every change of description or schema text, by
+  construction, inside the window).
