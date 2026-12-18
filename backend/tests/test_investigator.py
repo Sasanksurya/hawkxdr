@@ -299,6 +299,19 @@ async def test_registry_tags_with_capitals_reach_the_model_and_bad_tags_do_not(
     assert "obey" not in text_
 
 
+async def test_a_trailing_newline_never_passes_the_tag_or_rule_checks(
+    factory: SessionFactory, tenant: Tenant
+) -> None:
+    incident_id, _ = await make_incident(factory, tenant)
+    facts = await load_facts(factory, tenant.org_id, incident_id)
+    facts = replace(facts, tags=("LLM01\n", "atlas:AML.T0051"), rule_id="x.y\n")
+    text_ = build_context(facts, PSEUDONYMS, 16_384).text
+    assert "LLM01" not in text_
+    assert "tags: atlas:AML.T0051\n" in text_
+    assert "x.y" not in text_
+    assert "rule: unknown\n" in text_
+
+
 async def test_the_context_is_capped(factory: SessionFactory, tenant: Tenant) -> None:
     rows = [("event", {"attributes": {"content": "x" * 400}}) for _ in range(40)]
     incident_id, ids = await make_incident(factory, tenant, rows=rows)

@@ -312,6 +312,11 @@ the cold-OPA gate flake (the gate warms OPA first; see `docs/EVALS.md`).
 
 ## Open after 5c
 
+Review fixes (done): the regression guard covers the obeyed-injection metrics and uses the
+baseline's noise floor for live invariance; context tag/rule checks use `fullmatch`; the live
+workflow has `persist-credentials: false` and a concurrency group. Measured after the fixes: full
+backend suite 1148 passed, `make policy` 101/101, lint and typecheck clean, `make gate` 32/32.
+
 Resolved from 5b: the flaky bad-token test (a test bug, fixed), and "no real model's quality is
 measured" only in part (see the first item below).
 
