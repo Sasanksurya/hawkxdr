@@ -20,6 +20,7 @@ TABLES = sorted(Base.metadata.tables)
 # settings removed without a record of it.
 NO_UPDATE = {"guard_settings_changes", "incident_items", "incident_evidence", "correlation_signals"}
 NO_DELETE = {
+    "alert_deliveries",
     "guard_settings_changes",
     "tenant_guard_settings",
     "incidents",

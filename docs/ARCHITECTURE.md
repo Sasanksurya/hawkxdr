@@ -13,7 +13,7 @@ Status: ✅ exists after stage 1d · ⬜ planned (stage in brackets).
                                               ▼
                                event bus on Redis ✅ ─▶ workers, DLQ ✅
                                               ▼
-                         detection ⬜2 ─▶ incidents ⬜3 ─▶ alerts ⬜3
+                         detection ✅ ─▶ incidents ✅ ─▶ alerts ✅ (Slack, webhook)
                                               ▼
                           AI investigator (LangGraph) ⬜5 ── evals ⬜5
                                               ▼
@@ -38,7 +38,8 @@ Status: ✅ exists after stage 1d · ⬜ planned (stage in brackets).
 | Gate check | ✅ | `make gate` (`deploy/gate.py`) against the running stack |
 | `guard`, detection rules | ✅ | inline check, policies in `policies/` |
 | `incidents` | ✅ | correlation rule plugins, statuses, `hawkxdr-admin incidents-*` |
-| alerts, evidence | ⬜ 3 | masked evidence (3b), Slack and webhook (3c) |
+| evidence | ✅ | masked evidence (3b) |
+| `alerts` | ✅ | `hawkxdr-alerts`: Slack and signed webhooks per tenant, SSRF guard, delivery records, `docs/ALERTS.md` |
 | MCP gateway, investigator, approvals, executor, audit | ⬜ 4–6 | |
 | Console, simulator, red team, scale, packaging | ⬜ 7–10 | |
 

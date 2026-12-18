@@ -4,6 +4,7 @@ Each process loads just the settings it needs, so the API never holds the
 migration (owner) credentials. A missing required variable raises at start-up.
 """
 
+import math
 import re
 from pathlib import Path
 from typing import Literal, Self
@@ -184,3 +185,58 @@ class MigrationSettings(_EnvSettings):
     """Schema owner access, used by Alembic and partition maintenance."""
 
     migration_database_url: SecretStr = Field(min_length=1)
+
+
+EVIDENCE_WAIT_HARD_MAX_SECONDS = 60.0
+"""No setting can make an alert wait longer than this for its evidence."""
+
+
+class AlertSendSettings(_EnvSettings):
+    """How alerts are sent. The admin CLI reads these too, to check and test a destination."""
+
+    # Off in production. On, it allows http and loopback or private addresses, so a local
+    # receiver can be used. Cloud metadata and link-local addresses stay blocked.
+    alerts_allow_insecure_destinations: bool = False
+    alerts_connect_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    alerts_total_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Longer responses are cut off. They are never stored or logged.
+    alerts_response_max_bytes: int = Field(default=4096, ge=1, le=1_048_576)
+
+    @model_validator(mode="after")
+    def _connect_fits_in_total(self) -> Self:
+        if self.alerts_connect_timeout_seconds > self.alerts_total_timeout_seconds:
+            raise ValueError("ALERTS_CONNECT_TIMEOUT_SECONDS must not exceed the total timeout")
+        return self
+
+
+class AlertSettings(WorkerSettings, CryptoSettings, AlertSendSettings):
+    """Settings for the alerts process. ``DATABASE_URL`` uses the ``hawkxdr_app`` role."""
+
+    alerts_consumer_group: str = Field(default="alerts", min_length=1)
+    alerts_max_attempts: int = Field(default=6, ge=1, le=20)
+    alerts_retry_base_seconds: float = Field(default=2.0, gt=0)
+    alerts_retry_max_seconds: float = Field(default=300.0, gt=0)
+    # The longest a receiver's Retry-After is obeyed.
+    alerts_retry_after_cap_seconds: float = Field(default=300.0, gt=0)
+    # How long to wait for masked evidence before sending without it.
+    alerts_evidence_wait_seconds: float = Field(
+        default=10.0, ge=0, le=EVIDENCE_WAIT_HARD_MAX_SECONDS
+    )
+    alerts_evidence_poll_seconds: float = Field(default=2.0, gt=0)
+    # Every poll and every attempt is a delivery of the same message, so the shared limit
+    # has to be larger than in event workers.
+    worker_max_attempts: int = Field(default=60, ge=1)
+
+    @model_validator(mode="after")
+    def _limits_fit_together(self) -> Self:
+        polls = math.ceil(self.alerts_evidence_wait_seconds / self.alerts_evidence_poll_seconds)
+        if self.worker_max_attempts < self.alerts_max_attempts + polls + 5:
+            raise ValueError(
+                "WORKER_MAX_ATTEMPTS must exceed ALERTS_MAX_ATTEMPTS plus the evidence polls"
+            )
+        # Sending shares the handler's time with database work and name resolution.
+        if self.alerts_total_timeout_seconds + 3 > self.worker_handler_timeout_seconds:
+            raise ValueError(
+                "ALERTS_TOTAL_TIMEOUT_SECONDS must be 3 or more below the handler timeout"
+            )
+        return self

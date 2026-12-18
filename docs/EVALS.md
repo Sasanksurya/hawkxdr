@@ -178,3 +178,21 @@ Cause:
 Engine errors are checks where OPA did not answer within 100 ms under load. They failed
 closed, so those checks were blocked for that reason alone: usually under 0.5%, and 2% in
 the worst run.
+
+## Alerts (stage 3c)
+
+Measured 2026-12-18 on the development machine; these are test and gate counts, not
+performance numbers.
+
+- `pytest` (backend): 608 passed. Of these, 150 are in the four new alert test files
+  (`test_alert_primitives.py` 98, `test_alert_transport.py` 17, `test_alerts.py` 26,
+  `test_alerts_pipeline.py` 9), plus one new bus test; the row-level security tests now also
+  cover `alert_destinations` and `alert_deliveries`.
+- `make policy`: 101/101 Rego tests pass (no policy changed).
+- `make gate`: 20 of 20 pass, up from 18. The two new checks start a local receiver and add
+  it as a destination, then require that five failed logins make exactly one incident and
+  exactly one alert (waiting 4 seconds for a wrong second one), with a valid signature, a
+  pseudonymous subject, and neither the raw account, the source address nor the email in the
+  body.
+- Not measured: delivery latency, throughput, and how the alerts process behaves under a large
+  backlog.

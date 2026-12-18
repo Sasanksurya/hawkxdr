@@ -105,8 +105,21 @@ def _text(value: bytes | str) -> str:
 class RedisStreamBus:
     """``EventBus`` on Redis Streams. The client must not decode responses."""
 
-    def __init__(self, redis: Redis, *, stream: str, group: str, maxlen: int) -> None:
-        """Use ``stream`` and the consumer group ``group``."""
+    def __init__(
+        self,
+        redis: Redis,
+        *,
+        stream: str,
+        group: str,
+        maxlen: int,
+        new_messages_only: bool = False,
+    ) -> None:
+        """Use ``stream`` and the consumer group ``group``.
+
+        A group that does not exist yet starts at the oldest message, or, with
+        ``new_messages_only``, at the end of the stream. A group that exists is unchanged.
+        """
+        self._start = "$" if new_messages_only else "0"
         self._redis = redis
         self._group = group
         self._maxlen = maxlen
@@ -122,9 +135,9 @@ class RedisStreamBus:
     async def ensure_group(self) -> None:
         """Create the group on both streams it reads."""
         with _translated():
-            for stream in (self._stream, self._redeliver):
+            for stream, start in ((self._stream, self._start), (self._redeliver, "0")):
                 try:
-                    await self._redis.xgroup_create(stream, self._group, id="0", mkstream=True)
+                    await self._redis.xgroup_create(stream, self._group, id=start, mkstream=True)
                 except ResponseError as error:
                     if not str(error).startswith("BUSYGROUP"):
                         raise

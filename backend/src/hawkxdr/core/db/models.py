@@ -352,3 +352,55 @@ class CorrelationSignal(Timestamps, Base):
     seen_at: Mapped[datetime]
     severity: Mapped[str] = mapped_column(String(8))
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+
+
+class AlertDestination(UuidPrimaryKey, Timestamps, Base):
+    """Where one tenant's incident alerts are sent. Secrets are stored encrypted."""
+
+    __tablename__ = "alert_destinations"
+    __table_args__ = (
+        UniqueConstraint("org_id", "name"),
+        {"comment": "Where alerts go. The URL and signing key are encrypted, bound to org and ID."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(7))
+    """``slack`` or ``webhook``."""
+    enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+    min_severity: Mapped[str | None] = mapped_column(String(8))
+    url_host: Mapped[str] = mapped_column(String(255))
+    """The host alone, in the clear, so listings never show the path."""
+    url_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    signing_key_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    master_key_version: Mapped[int] = mapped_column(Integer)
+
+
+class AlertDelivery(UuidPrimaryKey, Timestamps, Base):
+    """One alert to one destination about one incident at one severity."""
+
+    __tablename__ = "alert_deliveries"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "incident_id"], ["incidents.org_id", "incidents.id"]),
+        UniqueConstraint(
+            "destination_id", "incident_id", "severity", name="uq_alert_deliveries_alert"
+        ),
+        Index(None, "org_id", "incident_id"),
+        {"comment": "One row per alert. The ID is the delivery ID that receivers deduplicate on."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    destination_id: Mapped[UUID]
+    incident_id: Mapped[UUID]
+    severity: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(9))
+    """``opened`` for the first alert about an incident to a destination, else ``escalated``."""
+    status: Mapped[str] = mapped_column(String(7), server_default=text("'claimed'"))
+    """``claimed``, ``sent``, or ``dead`` once the attempts are used up or the error is final."""
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    next_attempt_at: Mapped[datetime]
+    lease_until: Mapped[datetime | None]
+    last_status_code: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(String(40))
+    """A short code such as ``timeout``. Never a message: those can quote URLs."""
+    sent_at: Mapped[datetime | None]
