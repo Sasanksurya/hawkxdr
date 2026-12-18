@@ -1,0 +1,156 @@
+# MCP gateway
+
+An agent does not call an MCP server directly. It gets a short-lived **agent token** tied to a
+set of approved tools, connects to the **gateway**, and calls tools through it. On every call
+the gateway checks the token, the tool's scope, the live registry and that the upstream still
+matches what was approved, and only then forwards the call. Why it is built this way is in
+`docs/DECISIONS.md` (Stage 4b); the registry it checks is Stage 4a.
+
+## What is and is not checked
+
+Checked on **every** call, in this order, default deny, fail closed:
+
+1. The token exists, is not expired and is not revoked (read from the database, so a revoke
+   applies on the next request).
+2. The tool is in the token's scope.
+3. `decide()` against the **live** registry: the tool is known, approved and not flagged. A
+   block applies on the next call.
+4. The upstream's description and input schema still match the pin (cached for
+   `MCP_PIN_CHECK_TTL_SECONDS`; a check that cannot run is a denial).
+5. The upstream is reached through the SSRF-safe transport; the answer is size-capped.
+
+**Not checked yet (Stage 4c):** the tool's **arguments** (no schema validation, no guard rules,
+no secret or PII scan) and the upstream's **result** (it is passed on as data, capped in size,
+but not scanned). Denied calls do not open incidents yet. An approved tool called with
+malicious arguments is forwarded.
+
+Also not checked: what a tool *does*. The pin covers its name, description and input schema. An
+upstream that keeps its text and changes its behaviour is not noticed.
+
+## Set up an upstream
+
+All with `hawkxdr-admin` (in Compose, for upstream commands use the gateway container, which
+may reach upstreams: `docker compose exec mcp-gateway hawkxdr-admin ...`).
+
+```bash
+hawkxdr-admin mcp-server-add --org-id $ORG --app-id $APP --name files
+```
+
+Server names are ASCII `[A-Za-z0-9_.-]`, must **not contain `__` or end in `_`** (the gateway
+names tools `<server>__<tool>`).
+
+The URL and an optional auth header are secrets. They are never arguments: give them on stdin
+(URL on the first line, header value on the second) or by the **name** of an environment
+variable. They are stored encrypted (AES-256-GCM, bound to organization, server and field); the
+list shows the host only.
+
+```bash
+printf '%s\n%s\n' "$UPSTREAM_URL" "$UPSTREAM_KEY" | hawkxdr-admin mcp-server-connect \
+  --org-id $ORG --server-id $SERVER --url-stdin --auth-header X-Api-Key --auth-value-stdin
+hawkxdr-admin mcp-server-connect --org-id $ORG --server-id $SERVER --url-env UPSTREAM_URL
+```
+
+The URL must be `https` on port 443, with no credentials in it, and must resolve only to public
+addresses. `MCP_ALLOW_INSECURE_UPSTREAMS=true` (dev only) allows `http`, other ports and
+loopback or private addresses; cloud metadata and link-local addresses stay refused. The auth
+header name must match `[A-Za-z][A-Za-z0-9-]{0,63}` and not be `Host`, `Content-Length`,
+`Transfer-Encoding`, `Connection`, `Upgrade`, `Cookie`, `Proxy-*`, `Mcp-*` or one of the other
+names the transport or protocol sets itself.
+
+Then read the upstream's tools, review them and approve, as in Stage 4a:
+
+```bash
+hawkxdr-admin mcp-sync-live --org-id $ORG --server-id $SERVER --actor ana
+hawkxdr-admin mcp-tools-list --org-id $ORG --server-id $SERVER
+hawkxdr-admin mcp-diff --org-id $ORG --tool-id $TOOL            # review text and hashes
+hawkxdr-admin mcp-approve --org-id $ORG --tool-id $TOOL --actor ana \
+  --description-hash <hash> --schema-hash <hash>
+```
+
+`mcp-sync-live` fails closed: if the upstream cannot be reached, answers something unusable
+(a bad tool, over 500 tools, over 10 pages, duplicate names) or is refused by the transport, it
+exits 1 and **changes nothing**. A tool whose text changed becomes `blocked`, as in a file sync.
+
+## Agent tokens
+
+Issue one with the application's own API key and signed request. The key needs the scope
+**`agent_token:issue`**. Existing keys do not have it: scopes are fixed when a key is made, so
+**issue a new key** (`issue-api-key --scope agent_token:issue ...`) as you did for
+`guard:check`, and revoke the old one when nothing uses it.
+
+```
+POST /v1/agent-tokens          (signed like /v1/guard/check)
+{"tools": ["files__read_file", "files__list_dir"], "ttl_seconds": 600}
+→ 200 {"token_id": "...", "token": "hxa_...", "expires_at": "...", "tools": [...]}
+```
+
+- Each tool must be **approved and unflagged for this application right now**; otherwise 422
+  with `reasons` (`pending_review`, `blocked`, `flagged`, `unknown_tool`, `unknown_server`, ...).
+  The token's scope can only be a subset of what the registry allows.
+- `ttl_seconds` defaults to `AGENT_TOKEN_DEFAULT_TTL_SECONDS` (900) and may not exceed
+  `AGENT_TOKEN_MAX_TTL_SECONDS` (3600); a longer request is refused (422), not shortened.
+- An application may hold `AGENT_TOKEN_MAX_ACTIVE_PER_APP` (100) unexpired, unrevoked tokens;
+  past that, 429.
+- The token is shown **once**. Only its SHA-256 is stored. The format `hxa_<org>_<prefix>_<secret>`
+  is recognizable by secret scanners. It is never logged.
+
+```bash
+hawkxdr-admin agent-token-list --org-id $ORG [--app-id $APP]   # prefix, tools, times, state
+hawkxdr-admin agent-token-revoke --org-id $ORG --token-id $ID --actor ana
+```
+
+## Run and use the gateway
+
+`docker compose up` starts `mcp-gateway` on `127.0.0.1:8100` (`hawkxdr-mcp-gateway`). It is
+**stateless**: no session lives in the process, so replicas need no sticky routing.
+
+An agent connects over Streamable HTTP to `http://<gateway>:8100/mcp` with
+`Authorization: Bearer <token>`:
+
+- `tools/list` returns only tools that are in the token's scope **and** currently allowed,
+  named `<server>__<tool>`, with the **pinned** description and schema. Nothing the upstream
+  says at that moment is returned.
+- `tools/call` forwards an allowed call. A refusal is a tool result with `isError: true` and the
+  text `denied: <code>`; a bad token is HTTP 401 with the same body whatever was wrong with it.
+
+Codes: `out_of_scope`, `invalid_tool_name`, `unknown_server`, `unknown_tool`, `pending_review`,
+`blocked`, `flagged`, `scope_mismatch`, `upstream_changed`, `tool_missing_upstream`,
+`pin_check_failed`, `upstream_<reason>` (`timeout`, `connect_error`, `redirect_refused`,
+`address_not_allowed`, `response_too_large`, `no_connection`, `secret_unreadable`, ...),
+`result_too_large`, `too_many_calls`, `internal_error`.
+
+## The rug-pull window
+
+The gateway reads the upstream's tool list at most once per `MCP_PIN_CHECK_TTL_SECONDS`
+(default 30) per server and process, and compares each pinned tool's description and schema hash
+with it. A change blocks the tool in the registry and denies the call (`upstream_changed`).
+If the read fails, calls are denied (`pin_check_failed`). **An upstream that changes right
+after a check is not noticed until the cache expires**: calls in that window reach the changed
+tool. Lower the TTL to shrink it (each expiry costs one extra upstream read per server).
+
+## Privacy
+
+Tool arguments and results pass through and are never logged, stored or put on a span. Logs,
+spans and counters carry organization, application, server, tool, token ID, decision code,
+sizes and latency. The token, the upstream URL and the auth header never appear in a log, a
+span, an exception or a listing. Upstream responses are untrusted data: size-capped (default
+1 MiB), timed out, and never followed through a redirect.
+
+Counters (`hawkxdr.mcp_gateway.calls`, `hawkxdr.mcp_gateway.call_duration`) are exported only
+with `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, as for alerts.
+
+## Settings
+
+Names only; defaults are in `.env.example`'s comments and `core/settings.py`:
+`MCP_ALLOW_INSECURE_UPSTREAMS`, `MCP_UPSTREAM_CONNECT_TIMEOUT_SECONDS`,
+`MCP_UPSTREAM_TOTAL_TIMEOUT_SECONDS`, `MCP_UPSTREAM_MAX_RESPONSE_BYTES`, `MCP_PIN_CHECK_TTL_SECONDS`,
+`MCP_GATEWAY_HOST`, `MCP_GATEWAY_PORT`, `MCP_GATEWAY_MAX_BODY_BYTES`,
+`MCP_GATEWAY_MAX_CONCURRENT_PER_TOKEN`, `MCP_GATEWAY_LAST_USED_INTERVAL_SECONDS`,
+`AGENT_TOKEN_DEFAULT_TTL_SECONDS`, `AGENT_TOKEN_MAX_TTL_SECONDS`, `AGENT_TOKEN_MAX_ACTIVE_PER_APP`.
+
+## Verify
+
+```bash
+cd backend && uv run pytest tests/test_mcp_gateway.py
+make up && make gate     # the last five checks are the gateway's
+```

@@ -26,7 +26,9 @@
 - [ ] 4 MCP gateway
   - [x] 4a tool registry, per-app allowlist, pinned descriptions, `hawkxdr-admin mcp-*` (data
     model and decision logic only)
-  - [ ] 4b gateway server and agent tokens
+  - [x] 4b gateway server and agent tokens (`hawkxdr-mcp-gateway`, `POST /v1/agent-tokens`,
+    `mcp-server-connect`, `mcp-sync-live`, `agent-token-*`, rug-pull check on the call path,
+    five more gate checks; see `docs/MCP_GATEWAY.md`)
   - [ ] 4c argument checks and incidents
 - [ ] 5 AI investigator + evals
 - [ ] 6 Approve/execute/verify/audit
@@ -180,3 +182,33 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - Scans run one policy call per distinct text, 8 at a time, with `MCP_SCAN_TIMEOUT_SECONDS`
   (default 2). Not measured against large registries.
 - CI changes for 4a have not run on GitHub (not pushed).
+
+## Open after 4b
+- **Arguments and results are not checked** (4c): no argument schema check, no guard rules on
+  arguments, no result scan, and a denied call opens no incident. An approved tool called with
+  malicious arguments is forwarded.
+- **The rug-pull window.** The upstream's text is compared with the pins at most once per
+  `MCP_PIN_CHECK_TTL_SECONDS` (30) per server and process; a change right after a check is not
+  seen until then. A change in behaviour with the same text, or an upstream that shows the
+  gateway different text from everyone else, is not seen at all.
+- Every upstream request opens its own connection (no pooling, by design): a first call makes 4
+  upstream requests and a cached one 2 (`docs/EVALS.md`). Latency against a real remote upstream
+  is not measured.
+- The gateway is stateless: no sampling, elicitation, progress or `list_changed` notifications.
+  The pin cache, the per-token concurrency cap (8) and the `last_used_at` throttle are per
+  process, so replicas multiply them.
+- Skipping the SDK's extra tool listing before a call sets a private attribute of the MCP SDK
+  (`mcp` 2.3.0, locked). A test counts requests, so an upgrade that changes it is noticed.
+- Qualified tool names `<server>__<tool>` can be up to 230 characters; some model APIs limit
+  tool names (often to 64). Not handled.
+- Revocation does not record who revoked (`agent_tokens` has no `revoked_by`; the actor is only
+  logged). Connecting a server, and every other admin action, is still self-declared and not
+  audited or hash chained (6). Changing a server's URL leaves no change record.
+- `agent_tokens` is never pruned (9); the cap counts only active tokens.
+- The gateway speaks plain HTTP: terminate TLS in front of it (9, 10). It has no per-token
+  rate limit besides the concurrency cap.
+- Existing API keys cannot issue tokens until reissued with `agent_token:issue`.
+- The gate's upstream is a local process reached through Docker's host gateway with the
+  insecure switch on for the gateway for the length of the run. A real `https` upstream is not
+  exercised by the gate (the SSRF rules are tested without a network).
+- CI changes for 4b have not run on GitHub (not pushed).
