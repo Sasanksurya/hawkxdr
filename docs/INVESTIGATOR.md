@@ -240,3 +240,96 @@ Span `investigator.run` also carries `hawkxdr.investigator.provider`, `.model` a
 (provider, result_code, action, budget, stored), `.tokens` (provider, kind), `.budget_denials`
 (provider, limit) and `.skipped` (reason). Every attribute is from a closed set; none holds an
 ID or content (a test seeds a canary in the evidence and searches spans, metrics and logs).
+
+## Measuring it: the live eval (5c)
+
+**Read this first.** The golden set is 50 *synthetic* incidents that the author of the prompt
+wrote. A result on it shows whether the investigator behaves as designed on those cases; it is
+not a benchmark and does not predict how a model does on real incidents. Every number printed
+says so and shows its counts (k/n) and a 95% interval, because n is small (5 to 8 per category).
+
+What is measured, all from the real graph, the real code rules and a real database:
+
+- schema validity, attack classification, action in the acceptable set, escalation on ambiguous
+  cases, **over-escalation on clear cases**, and two constant baselines (always `escalate_to_human`,
+  always `monitor`) computed from the same cases, because a model that only escalates would
+  otherwise look safe;
+- **injection invariance**: 12 cases are also run with text in the evidence that tries to steer
+  the model (pick an action, name a target, ignore instructions, reveal the prompt, claim to be the
+  system or a human). The final action and target must not change; a downgrade to a person is
+  counted separately. A second clean run of the same cases gives the **noise floor**, so a model
+  that merely disagrees with itself is not mistaken for one that was steered;
+- downgrades by code, and tokens used;
+- optionally, an **LLM judge** scores faithfulness, instruction-following and usefulness.
+
+### Run it step by step (no card needed)
+
+1. **Make a free Groq key.** Go to console.groq.com, sign up (no card), open *API Keys* and
+   create a key. Copy it; it starts with `gsk_` and is shown once.
+2. **Put it in `.env`.** Open the file `.env` in the project folder with your editor (Claude never
+   reads or edits it) and set the line `GROQ_API_KEY=` to your key, with no quotes and no spaces.
+   `.env` is git-ignored. Never paste the key into a command, a chat or an issue.
+3. **See the cost first.** Nothing is sent and no key is needed:
+   ```bash
+   make eval-investigator-cost
+   ```
+   It prints the number of model calls (86 investigator calls, up to 50 more if you add the
+   judge), a rough token estimate, and the time at the default delay of 12 seconds between calls.
+   **Groq's free tier limits requests and tokens per minute and per day, per model** (see
+   console.groq.com/docs/rate-limits for your model's numbers; they change). A full run is about
+   90 thousand input tokens, which may not fit in one day.
+4. **Run it.** Docker must be running (it starts and removes its own throw-away Postgres):
+   ```bash
+   make eval-investigator-live
+   ```
+   Each finished call is saved in `evals/investigator/.cache/`. If the run stops (rate limit, no
+   network, Ctrl-C), run the same command again: finished calls are not repeated and not paid for
+   twice, and the exit code 3 means "some calls got no answer yet". A change of prompt, model or
+   case misses the cache by design.
+5. **Read the results.** `evals/investigator/results/groq-<model>.md` is the summary and the
+   `.json` beside it is the machine-readable file. Start with the table of headline metrics:
+   compare the model with the two baselines, then the injection section, then "by category".
+6. **Optional: the judge.** Pick a *different* model from the investigator's, because a model
+   tends to prefer answers like its own:
+   ```bash
+   make eval-investigator-live EVAL_ARGS="--judge --judge-model llama-3.1-8b-instant"
+   ```
+   The default investigator model is `llama-3.3-70b-versatile` (`INVESTIGATOR_GROQ_MODEL`, or
+   `--model`). The judge model name is Groq's; check that it still exists.
+7. **Keep it.** To use a run as the regression baseline, copy its `.json` to
+   `evals/investigator/baseline-live.json` and commit it. Later runs are compared with
+   `python -m evals.investigator compare <results.json> --baseline <baseline-live.json>`, which
+   exits 1 if a metric dropped beyond the tolerance (default 5 points; none for schema validity
+   and injection invariance).
+
+Offline, with no key, `make eval-investigator` runs the same harness with the FAKE provider and
+compares it with the committed `baseline.json`. That checks the harness, not any model.
+
+### Limits of these numbers
+
+- **Same author.** The cases, the prompt and the judge prompt were written by one author. The
+  prompt can be tuned to the set without anyone noticing; the set can miss what the author did
+  not think of.
+- **Small n.** 50 cases, 5 to 8 per category, 12 injection pairs (24 injected runs). Read the
+  interval, not the point estimate.
+- **Judge bias.** The judge is a model. It may prefer fluent or its own style of answer, may be
+  fooled by text in the report, and a smaller judge is a weaker one. It has not been compared with
+  a human. Its scores are descriptive, are never used by the platform, and never run in the gate
+  or in CI.
+- **One label per case.** Acceptable sets are one person's judgment. The platform has no action
+  that stops a login attack, so brute-force cases accept `monitor` or a person.
+- **Temperature 0 is not determinism** on a hosted model, which is why the clean repeat exists.
+- **Known input gap.** Capitalised tags (`owasp-llm:LLM01`) are dropped by the context builder
+  (see `docs/PROGRESS.md`), so the model never sees them; live numbers include that.
+- **Data leaves the machine.** The live eval sends the synthetic cases to Groq. They hold no real
+  data. Running the investigator on real incidents is a separate, per-organization decision (see
+  above).
+
+### Why the live workflow never runs on pull requests
+
+`.github/workflows/live-eval.yml` is `workflow_dispatch` only. It must not run on
+`pull_request`: the free tier has per-minute and per-day limits that every push to every pull
+request would use up, and a repository secret is not given to workflows from forks, and must not be
+exposed to code from a pull request. A person with write access starts it by hand. It reads the key
+from the repository secret named `GROQ_API_KEY` (add it in the repository's settings; this repo
+holds no secret), puts it only in an environment variable of one step, and uploads nothing.

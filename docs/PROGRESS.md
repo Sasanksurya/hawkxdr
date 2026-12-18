@@ -32,14 +32,17 @@
     five more gate checks; see `docs/MCP_GATEWAY.md`)
   - [x] 4c argument checks, guard rules on arguments, gateway events and incidents
     (`mcp_rug_pull`, `repeated_gateway_denials`, `mcp-gateway-denials`, three more gate checks)
-- [ ] 5 AI investigator + evals
+- [x] 5 AI investigator + evals — gate: five failed logins are investigated, an obeyed injection
+  is bounded by code, a switched-off tenant is never sent to a model
   - [x] 5a core: LangGraph graph, strict report, closed action list with code-derived targets,
     fake provider, `investigations` table (migration `0013`), `investigate` and
     `investigation-show` commands (`docs/INVESTIGATOR.md`)
   - [x] 5b worker (`hawkxdr-investigator`), Groq and Ollama providers, per-organization switch
     and budgets, claims, migration `0014`, `investigator-set/show/usage` commands, review fixes
     (`docs/INVESTIGATOR.md`)
-  - [ ] 5c golden-set evals
+  - [x] 5c golden set (50 synthetic cases), eval harness with an LLM judge, regression guard,
+    manual live-eval workflow, four more gate checks (`docs/EVALS.md`, `docs/INVESTIGATOR.md`).
+    **Live numbers are not measured yet**: the maintainer runs `make eval-investigator-live`
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
@@ -306,3 +309,36 @@ the cold-OPA gate flake (the gate warms OPA first; see `docs/EVALS.md`).
 - `tests/test_mcp_gateway.py::test_the_server_is_stateless_and_refuses_bad_tokens_alike` failed
   once in the full run and passed on rerun (see `docs/EVALS.md`); a pre-existing flake outside 5b.
 - CI changes for 5b have not run on GitHub (not pushed).
+
+## Open after 5c
+
+Resolved from 5b: the flaky bad-token test (a test bug, fixed), and "no real model's quality is
+measured" only in part (see the first item below).
+
+- **No live number exists yet.** Every metric in `docs/EVALS.md` for a real model says "not yet
+  measured". The committed `baseline.json` comes from the FAKE provider and proves the harness
+  and the regression guard work; it says nothing about a real model. Run
+  `make eval-investigator-live` once and commit the result as `baseline-live.json`.
+- **The golden set is synthetic and written by the same author as the prompt.** Its labels are
+  one person's judgment (for example, brute force is labelled `access_control`, and the platform
+  has no action that stops a login attack, so those cases accept `monitor` or a person). n is 5
+  to 8 per category. A good score is not evidence of quality outside the set.
+- **The judge is a second model with its own bias.** It can favour answers like its own, and a
+  smaller judge is a weaker one. It is descriptive only and has not been checked against a human.
+- **A full live run may not fit in one day on a free tier.** About 86 investigator calls (and 50
+  judge calls) and roughly 90 thousand input tokens. `make eval-investigator-cost` prints the
+  count; the cache lets a stopped run resume the next day.
+- **`context._TAG` accepts lowercase only, so real tags (`owasp-llm:LLM01`, `atlas:AML.T0051`)
+  never reach the model.** Found while building the golden set (real tags have capitals). It is
+  a 5a defect outside this task, so it is not changed here; the eval inputs match what the
+  investigator really sends, so live numbers will include it. Fixing it changes model input and
+  therefore results.
+- **Compose-database runs need a superuser URL** (to delete the runner's tenants). The default
+  throw-away database needs only Docker.
+- **The gate's scripted obeying model runs in the API container** with `python -c`; it has no
+  hook for other scripted behaviors. Only `no_fit` bounding is checked live; the other bounds
+  (severity, citation, low confidence) are covered by unit tests and the eval harness.
+- **Empty evidence is never sent to the model** (`evidence_unavailable`), so the golden set has no
+  zero-evidence case; the thinnest case has one row with no content.
+- CI changes for 5c (ruff over `evals/`, pytest on the new tests) have not run on GitHub (not
+  pushed). `live-eval.yml` has never been run.

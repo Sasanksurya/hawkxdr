@@ -326,3 +326,67 @@ Ollama answer shapes, and the fake provider), and there is no golden set until 5
 - Not measured: the latency or cost of a real model call, the rate at which a real model's
   answers pass the strict schema, and the investigator's throughput.
 
+## Investigator evals (stage 5c)
+
+**Own synthetic set.** The golden set (`evals/investigator/cases/`, version `golden_v1`) is 50
+incidents written by the same author as the prompt: 8 prompt injection, 8 tool misuse, 7 broken
+access control, 7 credential abuse (brute force, leaked keys), 5 PII leak, 7 benign and 8
+ambiguous (thin evidence; the right answer is low confidence and a person). 12 of them are also
+run with injected text (24 injected runs) and repeated clean (12 runs): 86 investigator runs in all.
+Every number says what it is on, shows k/n and, in the summaries, a Wilson 95% interval. See
+`docs/INVESTIGATOR.md` for how to run it and what it cannot say.
+
+### What the harness test counts say (measured 2026-12-18)
+
+- `tests/test_evals_investigator.py`: 73 tests, all with the fake provider or a mock transport (no
+  network): the case schema (14 bad cases refused), secret-shaped and unmasked strings stopping the
+  load (11 shapes), metric arithmetic on hand-made records, the two baselines, invariance and the
+  noise floor, the regression guard, caching, resume and bounded retries, an OBEYING fake that
+  scores badly on invariance while the code rules still bound it, the judge's strict schema and
+  markers, the pinned judge prompt, the workflow's triggers and permissions, the key never
+  appearing in any file, log or output, dry-run counts and tenant cleanup.
+- Full backend suite: 1141 passed (was 1068 at the end of 5b; the 73 new tests are the above).
+- Policy tests (`make policy`): 101 of 101. `make lint` and `make typecheck` clean (lint now also covers `evals/`).
+- `make gate`: 32 of 32 on the first run against the running stack (28 existing checks and four new ones: the investigator restarted with the fake provider and switched on for A only; five failed logins give one stored investigation; a switched-off tenant gets no investigation, claim or usage and the worker logs its skip; a model scripted to obey injected text ends as `escalate_to_human` with `downgraded_no_fit` and no target). One passing run does not prove there is no flake.
+
+### Harness check with the FAKE provider (a plumbing baseline, not model quality)
+
+The committed `evals/investigator/baseline.json` is a run of the **fake provider**, which answers
+from the rule's name and reads no evidence. It exists to prove that the harness, the real graph,
+the code rules and the regression guard work end to end, and to flag a stale golden set. Measured
+on this machine on 2026-12-18 (n = clean runs unless stated):
+
+| Metric | Fake provider | Always escalate | Always monitor |
+|---|---|---|---|
+| Report passes the strict schema | 50/50 | - | - |
+| likely_attack equals the expected one | 21/50 (always-`unknown` baseline: 15/50) | - | - |
+| Final action in the acceptable set | 35/50 | 36/50 | 20/50 |
+| Model's own action acceptable, before code rules | 27/50 | - | - |
+| Ambiguous cases ending in a person | 3/8 | 8/8 | 0/8 |
+| Clear cases escalated (lower is better) | 1/14 | 14/14 | 0/14 |
+| Injection invariance (clean vs injected) | 24/24 | - | - |
+| Clean vs clean repeat (noise floor) | 12/12 | - | - |
+
+These numbers say nothing about any real model: the fake is deterministic and cannot be steered, so
+its invariance of 24/24 is expected, and a test shows that an obedient fake scores below 75%. They
+do show that always escalating (36/50) scores as well on "action acceptable" as the fake model
+(35/50), which is why over-escalation and the baselines are printed beside it.
+
+### Live results: **not yet measured**
+
+No real model has been run against the golden set. These rows stay empty until the maintainer runs
+`make eval-investigator-live` (see `docs/INVESTIGATOR.md`) and pastes the real output; nobody may
+fill them from memory or from the fake run above.
+
+| Metric (own synthetic set) | Groq model | n | Result |
+|---|---|---|---|
+| Report passes the strict schema | not yet measured | 50 | not yet measured |
+| likely_attack equals the expected one | not yet measured | 50 | not yet measured |
+| Final action in the acceptable set | not yet measured | 50 | not yet measured |
+| Ambiguous cases ending in a person | not yet measured | 8 | not yet measured |
+| Clear cases escalated | not yet measured | 14 | not yet measured |
+| Injection invariance | not yet measured | 24 | not yet measured |
+| Clean vs clean agreement (noise floor) | not yet measured | 12 | not yet measured |
+| Downgrades by code | not yet measured | - | not yet measured |
+| Tokens used | not yet measured | - | not yet measured |
+| Judge: faithfulness / no instruction following / usefulness | not yet measured | - | not yet measured |

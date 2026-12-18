@@ -20,3 +20,7 @@ build/
 .claude/settings.local.json
 .idea/
 .vscode/
+
+# eval harness: model answers cache and live results (the baseline is kept)
+evals/investigator/.cache/
+evals/investigator/results/
