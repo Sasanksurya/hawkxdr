@@ -43,6 +43,7 @@ from hawkxdr.guard.base import Enforcement, FailMode, Severity, TenantGuardSetti
 from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.incidents import service as incidents
 from hawkxdr.incidents.base import Status
+from hawkxdr.mcp_gateway import events as mcp_events
 from hawkxdr.mcp_gateway import registry as mcp_registry
 from hawkxdr.mcp_gateway import tokens as agent_tokens
 from hawkxdr.mcp_gateway import upstream as mcp_upstream
@@ -591,6 +592,17 @@ def mcp_tools_list(
     """List tools with status and hashes (not text), one JSON object per line."""
     for tool in _run(lambda f: mcp_registry.list_tools(f, org_id, server_id)):
         typer.echo(json.dumps(tool))
+
+
+@app.command()
+def mcp_gateway_denials(
+    org_id: OrgId,
+    hours: Annotated[int, typer.Option(min=1, max=720, help="Look back this many hours.")] = 24,
+    app_id: Annotated[UUID | None, typer.Option("--app-id", help="Only this application.")] = None,
+) -> None:
+    """Count recent MCP gateway denials by reason code, one JSON object per line."""
+    for row in _run(lambda f: mcp_events.denial_counts(f, org_id, hours, app_id)):
+        typer.echo(json.dumps(row))
 
 
 @app.command()

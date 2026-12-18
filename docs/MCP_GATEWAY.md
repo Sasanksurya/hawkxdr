@@ -13,19 +13,67 @@ Checked on **every** call, in this order, default deny, fail closed:
 1. The token exists, is not expired and is not revoked (read from the database, so a revoke
    applies on the next request).
 2. The tool is in the token's scope.
-3. `decide()` against the **live** registry: the tool is known, approved and not flagged. A
+3. Per-token concurrency cap.
+4. `decide()` against the **live** registry: the tool is known, approved and not flagged. A
    block applies on the next call.
-4. The upstream's description and input schema still match the pin (cached for
+5. **Arguments** (cheap and local, so before anything that reads the upstream or calls OPA):
+   caps on size (`MCP_ARGS_MAX_BYTES`, compact JSON in UTF-8), depth (`MCP_ARGS_MAX_DEPTH`) and
+   total keys (`MCP_ARGS_MAX_KEYS`), then validation against the **pinned** input schema, never
+   the upstream's live one. Only references inside the schema are followed; a remote or
+   recursive reference makes the call `pinned_schema_unusable`. Errors are a code and never
+   echo arguments.
+6. The upstream's description and input schema still match the pin (cached for
    `MCP_PIN_CHECK_TTL_SECONDS`; a check that cannot run is a denial).
-5. The upstream is reached through the SSRF-safe transport; the answer is size-capped.
+7. **Guard rules on the arguments**: the Stage 2 guard, stage `tool_call`, through the same
+   path as `/v1/guard/check`: the same OPA rules, rule IDs and tags, and the organization's
+   guard settings (block or alert only, fail open or closed, dry run, kill switch). The text
+   sent is the string keys and values of the arguments, one per line, JSON escapes already
+   decoded. The decision and its outbox row are one transaction; the content is stored as
+   SHA-256 and length only. The guard's actor is the **application** and its session the
+   **token** (tokens are short-lived; the application is what stays the same). A guard that
+   cannot run or record denies the call (`guard_failed`); a block is `guard_blocked`.
+8. The upstream is reached through the SSRF-safe transport; the answer is size-capped.
 
-**Not checked yet (Stage 4c):** the tool's **arguments** (no schema validation, no guard rules,
-no secret or PII scan) and the upstream's **result** (it is passed on as data, capped in size,
-but not scanned). Denied calls do not open incidents yet. An approved tool called with
-malicious arguments is forwarded.
+**Not checked:**
 
-Also not checked: what a tool *does*. The pin covers its name, description and input schema. An
-upstream that keeps its text and changes its behaviour is not noticed.
+- The upstream's **result**. It is passed on as data and size-capped, not scanned. The guard has
+  an `output` stage, but its rules there are for secrets and personal data, not for injected
+  instructions, so scanning results with it would give a false sense of coverage. Deferred
+  (`docs/DECISIONS.md`, Stage 4c).
+- What a tool *does*. The pin covers its name, description and input schema. An upstream that
+  keeps its text and changes its behaviour is not noticed.
+- Regex `pattern` keywords in a pinned schema are run as written (see the open items in
+  `docs/PROGRESS.md`).
+
+## Events and incidents
+
+Every **denied** call writes a small row to `mcp_gateway_events` and an outbox message: organization,
+application, token ID, server, tool, reason code and argument size. Never arguments, results,
+tokens or URLs. **Allowed calls write no event**: they are in metrics and spans, and in a guard
+decision where the guard ran, so a busy agent cannot fill the outbox that backs intake's 503.
+The write is best effort, so a failure is logged and the denial stands, with one exception:
+`upstream_changed` is written **in the same transaction as the block** (see below).
+`too_many_calls` writes no event.
+
+Correlation rules (Stage 3a engine, plugins in `incidents/rules/`):
+
+- `repeated_gateway_denials`: 5 denials within 10 minutes (`MCP_DENIAL_INCIDENT_THRESHOLD`,
+  `MCP_DENIAL_INCIDENT_WINDOW_SECONDS`) by the same token or application, **security codes only**:
+  `out_of_scope`, `blocked`, `flagged`, `unknown_server`, `unknown_tool`, `invalid_tool_name`,
+  `invalid_arguments`, `arguments_too_large`, `arguments_too_deep`, `arguments_too_many_keys`.
+  Infrastructure codes and `guard_blocked` never count, so an upstream outage opens no incident.
+- `mcp_rug_pull`: one `upstream_changed` event is a **critical** incident, grouped by server.
+- A guard block on arguments is a guard decision, so `repeated_guard_blocks` and
+  `critical_single_match` apply unchanged (`guard_blocked` is left out of the gateway rule, so
+  there is one incident, not two).
+
+Incidents carry OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026 and MITRE ATLAS tags from the
+guard's registry, use the Stage 3b masking, and are alerted by Stage 3c with the token, application
+and server pseudonymized.
+
+```bash
+hawkxdr-admin mcp-gateway-denials --org-id $ORG [--hours 24] [--app-id $APP]   # codes and counts only
+```
 
 ## Set up an upstream
 
@@ -114,8 +162,9 @@ An agent connects over Streamable HTTP to `http://<gateway>:8100/mcp` with
   text `denied: <code>`; a bad token is HTTP 401 with the same body whatever was wrong with it.
 
 Codes: `out_of_scope`, `invalid_tool_name`, `unknown_server`, `unknown_tool`, `pending_review`,
-`blocked`, `flagged`, `scope_mismatch`, `upstream_changed`, `tool_missing_upstream`,
-`pin_check_failed`, `upstream_<reason>` (`timeout`, `connect_error`, `redirect_refused`,
+`blocked`, `flagged`, `scope_mismatch`, `invalid_arguments`, `arguments_too_large`,
+`arguments_too_deep`, `arguments_too_many_keys`, `pinned_schema_unusable`, `upstream_changed`,
+`tool_missing_upstream`, `pin_check_failed`, `guard_blocked`, `guard_failed`, `upstream_<reason>` (`timeout`, `connect_error`, `redirect_refused`,
 `address_not_allowed`, `response_too_large`, `no_connection`, `secret_unreadable`, ...),
 `result_too_large`, `too_many_calls`, `internal_error`.
 
@@ -124,15 +173,19 @@ Codes: `out_of_scope`, `invalid_tool_name`, `unknown_server`, `unknown_tool`, `p
 The gateway reads the upstream's tool list at most once per `MCP_PIN_CHECK_TTL_SECONDS`
 (default 30) per server and process, and compares each pinned tool's description and schema hash
 with it. A change blocks the tool in the registry and denies the call (`upstream_changed`).
-If the read fails, calls are denied (`pin_check_failed`). **An upstream that changes right
+The block, its change record and its `upstream_changed` event commit in **one transaction**: if
+the event cannot be written, nothing is blocked, the call is denied `pin_check_failed`, and
+the next call reads the upstream again and retries. If the read fails, calls are denied
+(`pin_check_failed`). **An upstream that changes right
 after a check is not noticed until the cache expires**: calls in that window reach the changed
 tool. Lower the TTL to shrink it (each expiry costs one extra upstream read per server).
 
 ## Privacy
 
-Tool arguments and results pass through and are never logged, stored or put on a span. Logs,
+Tool arguments and results pass through and are never logged, stored or put on a span (the
+guard stores the arguments' SHA-256 and length only). Logs,
 spans and counters carry organization, application, server, tool, token ID, decision code,
-sizes and latency. The token, the upstream URL and the auth header never appear in a log, a
+sizes, the argument and guard decision, and latency. The token, the upstream URL and the auth header never appear in a log, a
 span, an exception or a listing. Upstream responses are untrusted data: size-capped (default
 1 MiB), timed out, and never followed through a redirect.
 
@@ -146,11 +199,14 @@ Names only; defaults are in `.env.example`'s comments and `core/settings.py`:
 `MCP_UPSTREAM_TOTAL_TIMEOUT_SECONDS`, `MCP_UPSTREAM_MAX_RESPONSE_BYTES`, `MCP_PIN_CHECK_TTL_SECONDS`,
 `MCP_GATEWAY_HOST`, `MCP_GATEWAY_PORT`, `MCP_GATEWAY_MAX_BODY_BYTES`,
 `MCP_GATEWAY_MAX_CONCURRENT_PER_TOKEN`, `MCP_GATEWAY_LAST_USED_INTERVAL_SECONDS`,
+`MCP_ARGS_MAX_BYTES` (not above `GUARD_MAX_CONTENT_BYTES`), `MCP_ARGS_MAX_DEPTH`, `MCP_ARGS_MAX_KEYS`,
+`MCP_DENIAL_INCIDENT_THRESHOLD`, `MCP_DENIAL_INCIDENT_WINDOW_SECONDS` (read by the workers),
+and the guard's `OPA_TIMEOUT_SECONDS`, `GUARD_SETTINGS_CACHE_SECONDS`, `GUARD_MAX_CONTENT_BYTES`,
 `AGENT_TOKEN_DEFAULT_TTL_SECONDS`, `AGENT_TOKEN_MAX_TTL_SECONDS`, `AGENT_TOKEN_MAX_ACTIVE_PER_APP`.
 
 ## Verify
 
 ```bash
-cd backend && uv run pytest tests/test_mcp_gateway.py
-make up && make gate     # the last five checks are the gateway's
+cd backend && uv run pytest tests/test_mcp_gateway.py tests/test_mcp_gateway_guard.py tests/test_mcp_gateway_incidents.py
+make up && make gate     # the last eight checks are the gateway's
 ```

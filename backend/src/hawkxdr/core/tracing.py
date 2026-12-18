@@ -64,6 +64,8 @@ ALLOWED_ATTRIBUTES = frozenset(
         "hawkxdr.mcp.tool",
         "hawkxdr.mcp.decision_reason",
         "hawkxdr.mcp.result_error",
+        "hawkxdr.mcp.args_decision",
+        "hawkxdr.mcp.guard_action",
         "http.method",
         "http.request.method",
         "http.route",

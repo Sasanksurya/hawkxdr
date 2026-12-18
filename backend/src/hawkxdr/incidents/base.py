@@ -38,6 +38,7 @@ class ItemType(StrEnum):
 
     EVENT = "event"
     GUARD_DECISION = "guard_decision"
+    GATEWAY_DENIAL = "gateway_denial"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +60,7 @@ class Item:
     seen_at: datetime
     """When the server received it. Client clocks are not trusted."""
     label: str
-    """The event type, or ``guard.decision``."""
+    """The event type, ``guard.decision`` or ``gateway.denial``."""
     actor_id: str | None = None
     session_id: str | None = None
     source: str | None = None
@@ -68,6 +69,10 @@ class Item:
     dry_run: bool = False
     bypassed: bool = False
     matches: tuple[GuardMatch, ...] = ()
+    token_id: str | None = None
+    server: str | None = None
+    reason: str | None = None
+    """For a denied gateway call: the reason code."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,10 +91,11 @@ class Rule(ABC):
     """A correlation rule. A module in ``incidents.rules`` defines one, named ``rule``."""
 
     rule_id: ClassVar[str]
-    window: ClassVar[timedelta]
+    # Plain attributes, not class variables: a rule may read its window from configuration.
+    window: timedelta
     """How close items must be to count together, and how long an incident stays quiet
     before a new one may open."""
-    threshold: ClassVar[int] = 1
+    threshold: int = 1
 
     @abstractmethod
     def match(self, item: Item) -> Finding | None:

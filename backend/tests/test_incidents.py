@@ -469,6 +469,8 @@ def test_rule_tags_and_critical_rules_are_in_the_registry() -> None:
     assert {rule.rule_id for rule in load_rules()} == {
         "brute_force_login",
         "critical_single_match",
+        "mcp_rug_pull",
+        "repeated_gateway_denials",
         "repeated_guard_blocks",
     }
 

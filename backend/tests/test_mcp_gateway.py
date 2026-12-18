@@ -68,7 +68,7 @@ async def world(
         # The seed row of make_tenant is an active token: leave only the test's own.
         await session.execute(text("UPDATE agent_tokens SET revoked_at = now()"))
     yield built
-    await built.scanner.close()
+    await built.close()
 
 
 async def status_of(world: World, name: str) -> str:

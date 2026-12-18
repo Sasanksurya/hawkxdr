@@ -8,7 +8,7 @@ IDs, sizes and result codes are.
 import asyncio
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -17,6 +17,7 @@ import mcp_types as types
 import structlog
 from opentelemetry import trace
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.core import tracing
 from hawkxdr.core.crypto import SecretBox
@@ -24,8 +25,16 @@ from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import McpServer, McpTool
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import McpGatewaySettings
+from hawkxdr.guard.base import Action
+from hawkxdr.guard.service import CheckInput, Guard
+from hawkxdr.mcp_gateway import events, tokens
 from hawkxdr.mcp_gateway import registry as mcp_registry
-from hawkxdr.mcp_gateway import tokens
+from hawkxdr.mcp_gateway.arguments import (
+    ArgumentLimits,
+    ArgumentsDenied,
+    check_arguments,
+    guard_text,
+)
 from hawkxdr.mcp_gateway.content import ToolContent
 from hawkxdr.mcp_gateway.decision import AppRegistry, ToolEntry, decide
 from hawkxdr.mcp_gateway.reconcile import Status
@@ -49,6 +58,21 @@ class Denied(Exception):
         """Keep only the code."""
         super().__init__(code)
         self.code = code
+
+
+@dataclass(slots=True)
+class _CallState:
+    """What one call learned, for its span, counter and denial event. Never content."""
+
+    argument_bytes: int | None = None
+    args_decision: str = "skipped"
+    guard_action: str = "skipped"
+    recorded: bool = False
+    """The ``upstream_changed`` event was written with the block, in its transaction."""
+
+
+# Overload, not an attack: not worth an event per refused call.
+_NO_EVENT = frozenset({"too_many_calls"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +113,7 @@ class Gateway:
         box: SecretBox,
         upstream: UpstreamClient,
         scanner: Scanner,
+        guard: Guard,
     ) -> None:
         """Wire the gateway. It keeps only caches, so replicas need no coordination."""
         self._settings = settings
@@ -96,6 +121,10 @@ class Gateway:
         self._box = box
         self._upstream = upstream
         self._scanner = scanner
+        self._guard = guard
+        self._limits = ArgumentLimits(
+            settings.mcp_args_max_bytes, settings.mcp_args_max_depth, settings.mcp_args_max_keys
+        )
         self._observed: dict[UUID, _Observed] = {}
         self._locks: dict[UUID, asyncio.Lock] = {}
         self._running: dict[UUID, int] = {}
@@ -192,16 +221,18 @@ class Gateway:
             "hawkxdr.mcp.tool": tool,
         }
         code = "internal_error"
+        state = _CallState()
         with tracing.tracer().start_as_current_span(
             "mcp_gateway.call", attributes=attributes
         ) as span:
             try:
-                result = await self._call(principal, server, tool, qualified, arguments)
+                result = await self._call(principal, server, tool, qualified, arguments, state)
                 code = "allowed"
                 span.set_attribute("hawkxdr.mcp.result_error", result.is_error)
                 return result
             except Denied as denied:
                 code = denied.code
+                await self._record(principal, server, tool, code, state)
                 raise
             except asyncio.CancelledError:
                 code = "cancelled"
@@ -209,14 +240,20 @@ class Gateway:
             except Exception:
                 # Whatever it was, the caller gets a fixed code and the log gets the class.
                 log.error("mcp_gateway_failed", token_id=str(principal.token_id))
+                code = "internal_error"
+                await self._record(principal, server, tool, code, state)
                 raise Denied("internal_error") from None
             finally:
                 elapsed = time.perf_counter() - started
                 span.set_attribute("hawkxdr.mcp.decision_reason", code)
+                span.set_attribute("hawkxdr.mcp.args_decision", state.args_decision)
+                span.set_attribute("hawkxdr.mcp.guard_action", state.guard_action)
                 if code != "allowed":
                     span.set_status(trace.StatusCode.ERROR)
                 metric = {k: v for k, v in attributes.items() if k != "hawkxdr.app_id"}
                 metric["decision_reason"] = code
+                metric["args_decision"] = state.args_decision
+                metric["guard_action"] = state.guard_action
                 self._calls.add(1, metric)
                 self._latency.record(elapsed, metric)
                 log.info(
@@ -229,6 +266,16 @@ class Gateway:
                     ms=round(elapsed * 1000),
                 )
 
+    async def _record(
+        self, principal: Principal, server: str, tool: str, code: str, state: _CallState
+    ) -> None:
+        """Write the denial's event. Best effort: a failed write never changes the verdict."""
+        if code in _NO_EVENT or (code == "upstream_changed" and state.recorded):
+            return
+        await events.record_denial(
+            self._factory, principal, server, tool, code, state.argument_bytes
+        )
+
     async def _call(
         self,
         principal: Principal,
@@ -236,6 +283,7 @@ class Gateway:
         tool: str,
         qualified: str,
         arguments: Mapping[str, Any],
+        state: _CallState,
     ) -> UpstreamResult:
         if not server:
             raise Denied("invalid_tool_name")
@@ -253,7 +301,17 @@ class Gateway:
             if not decision.allowed:
                 raise Denied(decision.reason.value)
             pinned = snapshot.tools[(server, tool)]
-            await self._check_pin(principal, snapshot, pinned)
+            # Local and cheap, so before the pin check's upstream read and the guard's OPA call.
+            # The schema is the pinned one, never what the upstream reports now.
+            try:
+                state.argument_bytes = check_arguments(arguments, pinned.schema, self._limits)
+                state.args_decision = "ok"
+            except ArgumentsDenied as invalid:
+                state.argument_bytes = invalid.size
+                state.args_decision = invalid.code
+                raise Denied(invalid.code) from None
+            await self._check_pin(principal, snapshot, pinned, state)
+            await self._guard_arguments(principal, qualified, arguments, state)
             try:
                 connection = await load_connection(
                     self._factory, self._box, principal.org_id, pinned.server_id
@@ -272,8 +330,47 @@ class Gateway:
             else:
                 self._running[principal.token_id] = remaining
 
+    async def _guard_arguments(
+        self,
+        principal: Principal,
+        qualified: str,
+        arguments: Mapping[str, Any],
+        state: _CallState,
+    ) -> None:
+        """Run the guard's ``tool_call`` rules on the arguments, as ``/v1/guard/check`` does.
+
+        The guard's modes decide (block or alert only, dry run, fail mode, kill switch), and
+        the decision is recorded with its outbox message in one transaction. The application
+        is the guard's actor and the token its session: tokens are short-lived, so the
+        application is what stays the same across them. A guard that cannot answer or record
+        denies the call.
+        """
+        try:
+            _, verdict = await self._guard.check(
+                principal.org_id,
+                principal.app_id,
+                CheckInput(
+                    stage="tool_call",
+                    content=guard_text(arguments),
+                    tool_name=qualified,
+                    tool_arguments=dict(arguments),
+                    session_id=str(principal.token_id),
+                    actor_id=str(principal.app_id),
+                ),
+            )
+        except Exception:
+            state.guard_action = "unavailable"
+            log.error("mcp_gateway_guard_failed", token_id=str(principal.token_id))
+            raise Denied("guard_failed") from None
+        state.guard_action = (
+            "bypassed" if verdict.bypassed else "engine_error" if verdict.engine_error
+            else verdict.action.value
+        )  # fmt: skip
+        if verdict.action is Action.BLOCK:
+            raise Denied("guard_blocked")
+
     async def _check_pin(
-        self, principal: Principal, snapshot: Snapshot, pinned: PinnedTool
+        self, principal: Principal, snapshot: Snapshot, pinned: PinnedTool, state: _CallState
     ) -> None:
         """Deny unless the upstream's tools, as last read, still match the pins.
 
@@ -285,7 +382,7 @@ class Gateway:
         async with lock:
             seen = self._observed.get(pinned.server_id)
             if seen is None or time.monotonic() - seen.at >= ttl:
-                await self._observe(principal, snapshot, pinned)
+                await self._observe(principal, snapshot, pinned, state)
                 seen = self._observed[pinned.server_id]
         theirs = seen.hashes.get(pinned.name)
         if theirs is None:
@@ -293,7 +390,9 @@ class Gateway:
         if theirs != (pinned.description_hash, pinned.schema_hash):
             raise Denied("upstream_changed")
 
-    async def _observe(self, principal: Principal, snapshot: Snapshot, pinned: PinnedTool) -> None:
+    async def _observe(
+        self, principal: Principal, snapshot: Snapshot, pinned: PinnedTool, state: _CallState
+    ) -> None:
         self._observed.pop(pinned.server_id, None)
         try:
             connection = await load_connection(
@@ -311,19 +410,45 @@ class Gateway:
             != (other.description_hash, other.schema_hash)
         ]
         if changed:
-            await self._block_changed(principal, pinned.server_id, reported)
+            await self._block_changed(principal, pinned, reported, state)
         self._observed[pinned.server_id] = _Observed(time.monotonic(), hashes)
 
     async def _block_changed(
-        self, principal: Principal, server_id: UUID, reported: list[ToolContent]
+        self,
+        principal: Principal,
+        pinned: PinnedTool,
+        reported: list[ToolContent],
+        state: _CallState,
     ) -> None:
-        """Pin what the upstream now reports. Changed tools become ``blocked``, as in a sync."""
+        """Pin what the upstream now reports. Changed tools become ``blocked``, as in a sync.
+
+        The ``upstream_changed`` events are written in the sync's own transaction, so a
+        block never commits without its event. If they cannot be written, nothing commits:
+        the call is denied ``pin_check_failed``, nothing is cached, and the next call reads
+        the upstream again and tries again.
+        """
+
+        async def write_events(session: AsyncSession, names: Sequence[str]) -> None:
+            for name in names:
+                await events.add_denial(
+                    session, principal, pinned.server, name, "upstream_changed", None
+                )
+
         try:
             await mcp_registry.sync_tools(
-                self._factory, self._scanner, principal.org_id, server_id, reported, ACTOR
+                self._factory,
+                self._scanner,
+                principal.org_id,
+                pinned.server_id,
+                reported,
+                ACTOR,
+                on_changed=write_events,
             )
         except Exception:
             # The call is denied below either way; a failed write must not read as allowed.
-            log.error("mcp_gateway_block_failed", server_id=str(server_id))
+            log.error("mcp_gateway_block_failed", server_id=str(pinned.server_id))
             raise Denied("pin_check_failed") from None
-        log.warning("mcp_upstream_changed", server_id=str(server_id), org_id=str(principal.org_id))
+        state.recorded = True
+        log.warning(
+            "mcp_upstream_changed", server_id=str(pinned.server_id), org_id=str(principal.org_id)
+        )
