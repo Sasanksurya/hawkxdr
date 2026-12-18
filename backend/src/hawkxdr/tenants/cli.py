@@ -11,6 +11,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -33,12 +34,17 @@ from hawkxdr.core.settings import (
     DatabaseSettings,
     EventBusSettings,
     LoggingSettings,
+    McpScanSettings,
     MigrationSettings,
 )
 from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
 from hawkxdr.guard.base import Enforcement, FailMode, Severity, TenantGuardSettings
+from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.incidents import service as incidents
 from hawkxdr.incidents.base import Status
+from hawkxdr.mcp_gateway import registry as mcp_registry
+from hawkxdr.mcp_gateway.content import MAX_FILE_BYTES, InvalidToolError, ToolContent, parse_tools
+from hawkxdr.mcp_gateway.scan import Scanner
 from hawkxdr.tenants import guard_settings, service, signing
 
 app = typer.Typer(
@@ -495,3 +501,116 @@ def ensure_partitions(
         typer.echo(f"partitions ensured: current month + {months_ahead}")
     else:
         asyncio.run(_maintain(url, months_ahead, interval_seconds))
+
+
+ServerId = Annotated[UUID, typer.Option("--server-id", help="MCP server ID.")]
+ToolId = Annotated[UUID, typer.Option("--tool-id", help="MCP tool ID.")]
+
+
+def _print_sync(result: mcp_registry.SyncResult) -> None:
+    for name in ("added", "changed", "blocked", "rescanned", "unchanged", "scan_unavailable"):
+        typer.echo(f"{name}: {getattr(result, name)}")
+    if result.scan_unavailable:
+        typer.echo("error: the scan could not run for some tools; they were not changed", err=True)
+        raise typer.Exit(code=1)
+
+
+def _scan[T](
+    operation: Callable[[SessionFactory, Scanner], Awaitable[T]],
+) -> T:
+    """Run ``operation`` with a scanner on the guard's OPA, closing its connections after."""
+    settings = _settings(McpScanSettings)
+
+    async def run(factory: SessionFactory) -> T:
+        engine = OpaPolicyEngine(str(settings.opa_url), settings.mcp_scan_timeout_seconds)
+        try:
+            return await operation(factory, Scanner(engine))
+        finally:
+            await engine.close()
+
+    return _run(run)
+
+
+@app.command()
+def mcp_server_add(
+    org_id: OrgId, app_id: AppId, name: Annotated[str, typer.Option(help="Server name.")]
+) -> None:
+    """Register an MCP server for an application. The application may call none of its tools yet."""
+    server_id = _run(lambda f: mcp_registry.add_server(f, org_id, app_id, name))
+    typer.echo(f"server_id: {server_id}")
+
+
+@app.command()
+def mcp_server_list(org_id: OrgId) -> None:
+    """List MCP servers with their tool counts, one JSON object per line."""
+    for server in _run(lambda f: mcp_registry.list_servers(f, org_id)):
+        typer.echo(json.dumps(server))
+
+
+@app.command()
+def mcp_server_remove(org_id: OrgId, server_id: ServerId, actor: Actor) -> None:
+    """Remove a server and its tools. The change log keeps what they were."""
+    _run(lambda f: mcp_registry.remove_server(f, org_id, server_id, actor))
+    typer.echo(f"removed: {server_id}")
+
+
+@app.command()
+def mcp_sync(
+    org_id: OrgId,
+    server_id: ServerId,
+    file: Annotated[Path, typer.Option(help="JSON list of {name, description, input_schema}.")],
+    actor: Actor,
+) -> None:
+    """Pin the tools in a JSON file (a stand-in for a live server's tool list)."""
+    try:
+        if file.stat().st_size > MAX_FILE_BYTES:
+            raise InvalidToolError(f"the file is over {MAX_FILE_BYTES} bytes")
+        tools: list[ToolContent] = parse_tools(json.loads(file.read_bytes()))
+    except (OSError, ValueError, service.TenantError) as error:
+        # No parser message: it can quote the file. Only our own refusals are shown.
+        reason = str(error) if isinstance(error, service.TenantError) else "cannot read the file"
+        typer.echo(f"error: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    _print_sync(_scan(lambda f, s: mcp_registry.sync_tools(f, s, org_id, server_id, tools, actor)))
+
+
+@app.command()
+def mcp_rescan(org_id: OrgId, server_id: ServerId, actor: Actor) -> None:
+    """Scan every pinned tool of a server again. A newly flagged approved tool is blocked."""
+    _print_sync(_scan(lambda f, s: mcp_registry.rescan(f, s, org_id, server_id, actor)))
+
+
+@app.command()
+def mcp_tools_list(
+    org_id: OrgId,
+    server_id: Annotated[UUID | None, typer.Option("--server-id", help="Only this server.")] = None,
+) -> None:
+    """List tools with status and hashes (not text), one JSON object per line."""
+    for tool in _run(lambda f: mcp_registry.list_tools(f, org_id, server_id)):
+        typer.echo(json.dumps(tool))
+
+
+@app.command()
+def mcp_diff(org_id: OrgId, tool_id: ToolId) -> None:
+    """Show a tool as stored (its text is untrusted data) and what changed, as JSON."""
+    typer.echo(json.dumps(_run(lambda f: mcp_registry.diff(f, org_id, tool_id)), indent=2))
+
+
+@app.command()
+def mcp_approve(
+    org_id: OrgId,
+    tool_id: ToolId,
+    description_hash: Annotated[str, typer.Option(help="Hash shown by mcp-diff.")],
+    schema_hash: Annotated[str, typer.Option(help="Hash shown by mcp-diff.")],
+    actor: Actor,
+) -> None:
+    """Approve a tool, if both hashes (from mcp-diff) are still the stored ones."""
+    _run(lambda f: mcp_registry.approve(f, org_id, tool_id, description_hash, schema_hash, actor))
+    typer.echo(f"approved: {tool_id}")
+
+
+@app.command()
+def mcp_block(org_id: OrgId, tool_id: ToolId, actor: Actor) -> None:
+    """Block a tool."""
+    _run(lambda f: mcp_registry.block(f, org_id, tool_id, actor))
+    typer.echo(f"blocked: {tool_id}")

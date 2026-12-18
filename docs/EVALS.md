@@ -196,3 +196,22 @@ performance numbers.
   body.
 - Not measured: delivery latency, throughput, and how the alerts process behaves under a large
   backlog.
+
+## MCP registry (stage 4a)
+
+Measured 2026-12-18 on the development machine; these are test and gate counts, not
+detection rates or performance numbers.
+
+- `tests/test_mcp_registry.py`: 52 tests, all pass. They run the real guard policy through a
+  real OPA. Cases scanned and flagged: one poisoned description, and five poisoned schemas with
+  the text in a property name, a property description, an enum, a default and a deeply nested
+  title. One phone number in a description is recorded and does not flag. These are 7 hand
+  written samples, not a corpus: they show the paths work, not how much the rules catch.
+- `pytest` (backend): 684 passed (608 before); 52 are in the new file, and the row-level
+  security tests now also cover `mcp_servers`, `mcp_tools` and `mcp_tool_changes`. One earlier
+  full run had `test_message_of_a_killed_worker_is_processed_by_another` fail under load; it
+  passed alone and in the run above (an existing timing test, not touched by 4a).
+- `make policy`: 101/101 Rego tests pass (no policy changed).
+- `make gate`: 20 of 20 pass, as before (4a adds no gate check: nothing runs it yet).
+- Not measured: how many real poisoned tool descriptions the rules catch, scan latency, and
+  behaviour with many servers.
