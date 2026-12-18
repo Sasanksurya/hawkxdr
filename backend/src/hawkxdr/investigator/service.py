@@ -21,8 +21,8 @@ from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import Investigation
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import InvestigatorSettings
-from hawkxdr.investigator import graph, prompt
-from hawkxdr.investigator.context import load_facts
+from hawkxdr.investigator import graph, metrics, prompt
+from hawkxdr.investigator.context import Facts, load_facts
 from hawkxdr.investigator.providers import ModelProvider
 from hawkxdr.tenants.service import TenantError
 
@@ -74,6 +74,14 @@ async def _existing(
         return row
 
 
+async def find(factory: SessionFactory, facts: Facts) -> dict[str, Any] | None:
+    """Return the stored result for this incident, prompt version and severity, if any."""
+    row = await _existing(
+        factory, facts.org_id, facts.incident_id, prompt.load().version, facts.severity
+    )
+    return None if row is None else _view(row, reused=True)
+
+
 async def investigate(
     factory: SessionFactory,
     org_id: UUID,
@@ -81,11 +89,18 @@ async def investigate(
     provider: ModelProvider,
     pseudonyms: Pseudonymizer,
     settings: InvestigatorSettings | None = None,
+    *,
+    facts: Facts | None = None,
+    gate: graph.Gate | None = None,
+    store_model_failure: bool = False,
+    store_unavailable: bool = False,
 ) -> dict[str, Any]:
     """Investigate an incident and return the stored result.
 
     Raises ``TenantError`` if the incident does not exist. Any other failure is a result that
-    recommends ``escalate_to_human``; one that a later run may fix is returned but not stored.
+    recommends ``escalate_to_human``; one that a later run may fix is returned but not stored,
+    unless the caller says that the retries are used up (``store_model_failure``) or that the
+    wait for evidence is over (``store_unavailable``). ``gate`` is asked before the model call.
     """
     settings = settings or InvestigatorSettings()
     current = prompt.load()
@@ -93,7 +108,7 @@ async def investigate(
         "investigator.run",
         attributes={"hawkxdr.org_id": str(org_id), "hawkxdr.incident_id": str(incident_id)},
     ) as span:
-        facts = await load_facts(factory, org_id, incident_id)
+        facts = facts or await load_facts(factory, org_id, incident_id)
         found = await _existing(factory, org_id, incident_id, current.version, facts.severity)
         if found is not None:
             span.set_attribute("hawkxdr.investigator.result_code", "reused")
@@ -106,6 +121,9 @@ async def investigate(
                 pseudonyms,
                 settings.investigator_max_context_bytes,
                 settings.investigator_model_timeout_seconds,
+                gate,
+                store_model_failure,
+                store_unavailable,
             ),
             facts,
         )
@@ -113,12 +131,18 @@ async def investigate(
         span.set_attribute("hawkxdr.investigator.action", outcome.action.value)
         span.set_attribute("hawkxdr.investigator.input_tokens", outcome.input_tokens)
         span.set_attribute("hawkxdr.investigator.output_tokens", outcome.output_tokens)
+        span.set_attribute("hawkxdr.investigator.provider", provider.name)
+        span.set_attribute("hawkxdr.investigator.model", provider.version)
+        span.set_attribute("hawkxdr.investigator.budget", outcome.budget)
+        metrics.record(provider.name, outcome)
         log.info(
             "investigation_finished",
             org_id=str(org_id),
             incident_id=str(incident_id),
             result_code=outcome.code,
             action=outcome.action.value,
+            provider=provider.name,
+            budget=outcome.budget,
         )
         if not outcome.persist:
             return {
@@ -135,6 +159,7 @@ async def investigate(
                 "prompt_version": current.version,
                 "input_tokens": outcome.input_tokens,
                 "output_tokens": outcome.output_tokens,
+                "budget": outcome.budget,
                 "report": None,
             }
         values = {

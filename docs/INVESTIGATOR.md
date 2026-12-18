@@ -1,9 +1,10 @@
-# AI investigator (stage 5a)
+# AI investigator (stages 5a and 5b)
 
 The investigator reads one incident and its **masked** evidence as data, writes a structured
 report and recommends **one** action from a closed list. A person approves later (stage 6).
-Stage 5a is the core with a deterministic fake model. The worker that picks up incidents, real
-model providers, budgets and the golden-set evals are 5b and 5c and do not exist yet.
+Stage 5a is the core with a deterministic fake model. Stage 5b adds the worker that picks up
+incidents, the Groq and Ollama providers and the budgets (sections below). The golden-set evals
+and the Stage 5 gate are 5c and do not exist yet.
 
 Core rule: **the model writes words and picks one value from a list. Code decides everything
 else.**
@@ -92,7 +93,10 @@ One result per **(organization, incident, prompt version, incident severity at t
 repeat run calls no model and returns the stored result; concurrent runs leave one. An incident
 that escalates gets a new result and the old one stays. A failure a later run may fix (model
 error, timeout, evidence not ready, graph limit) is returned but **not stored**, so it can be
-retried; a rejected reply is stored, since the model was paid for.
+retried; a rejected reply is stored, since the model was paid for. The worker (5b) changes this
+for its own runs: when the model's retries are used up, or the wait for evidence is over, the
+result **is** stored as `escalate_to_human`, so a person sees why (see "The worker").
+`budget_exceeded` is stored too. An organization that is switched off gets **no** row at all.
 
 ## Privacy
 
@@ -106,3 +110,133 @@ Choose or name a target. Add a field. Run a command. Pick an action outside the 
 quiet answer stand for a serious incident. Cite evidence it was not shown. Act: it has no tools.
 What it can still do: write misleading text in a report, pick a wrong action that fits, or be
 wrong about the attack. A person reads the report as a claim, not a fact.
+
+## Data leaves the platform: read this before turning it on
+
+The investigator sends **masked incident evidence** to a language model: the header (rule,
+severity, tags, counts, a pseudonym of the subject) and the masked rows
+(masked by the evidence builder of stage 3b). With `INVESTIGATOR_PROVIDER=groq` that data goes to **Groq's servers
+over the internet**, and what Groq does with it is governed by Groq's terms, not by this
+platform. Masking is best effort: it removes what its patterns and model find (emails, phone
+numbers, keys, names), not everything a person would call private, and the free text of a prompt
+or a tool call can still hold business content. With `ollama` the data goes to the URL you set,
+which is as private as that host is. With `fake` nothing leaves, and the answer is a fixed
+function of the rule name.
+
+Because of that, **it is off for every organization** and nothing is read, stored or sent for
+one that was not switched on. A person who is allowed to decide this for the organization turns
+it on, on purpose:
+
+```bash
+hawkxdr-admin investigator-show  --org-id <ORG>
+hawkxdr-admin investigator-set   --org-id <ORG> --actor <WHO> --enable \
+    --daily-tokens 50000 --hourly-requests 10
+hawkxdr-admin investigator-usage --org-id <ORG>
+hawkxdr-admin investigator-set   --org-id <ORG> --actor <WHO> --disable
+```
+
+`--clear-limits` returns the limits to the environment defaults. The change is logged with the
+organization and the actor's name (self-declared, like other admin commands; not hash chained,
+open item 6). Switching on does not investigate old incidents: the worker reads only messages
+published after it started. An incident that was seen while the organization was off is
+investigated if its message is delivered again after the switch (a replay), because nothing was
+stored that would block it.
+
+## The worker (5b)
+
+`hawkxdr-investigator` (Compose service `investigator`) is its own process and consumer group
+(`INVESTIGATOR_CONSUMER_GROUP`), like the alerts worker. It handles `incident.opened` and
+`incident.escalated`, one message at a time per slot, in this order:
+
+1. **Switch.** Organization not switched on: done. Nothing else is read, no wait, no claim, no
+   row; a counter (`hawkxdr.investigator.skipped{reason=disabled}`) and an ID-only log line.
+2. **Already done.** A result for (incident, prompt version, severity) exists: done. A redelivered
+   message calls no model.
+3. **Evidence.** If `evidence_status` is `pending`, the message is deferred with `RetryLater`
+   (no thread sleeps) until `INVESTIGATOR_EVIDENCE_WAIT_SECONDS` (default 20, at most 60) after
+   the message was made, polling every `INVESTIGATOR_EVIDENCE_POLL_SECONDS`. The wait is measured
+   in **time**, not in deliveries. Deliveries of one message share the dead-letter attempt limit
+   (`WORKER_MAX_ATTEMPTS`, 60 here), and the settings refuse a limit that does not leave room
+   for the polls, the model attempts and 20 more (a test with a stuck-pending incident on the
+   real bus ends in a stored result with an empty dead-letter queue). After the wait, it
+   investigates anyway: with no usable evidence the result is `escalate_to_human` with code
+   `evidence_unavailable`, stored, and the model is not called.
+4. **Claim.** A row in `investigation_claims` with a lease (handler timeout + 5 s) is taken by
+   one upsert, so two workers on the same message call the model once; the other gets
+   `RetryLater` (3 s) and finds the result. The row counts model attempts. A lease that ran out
+   belonged to a crashed worker and is taken over.
+5. **Budget, call, record** (next section).
+6. **Model failures** (`model_error`, `model_timeout`) are retried with backoff, up to
+   `INVESTIGATOR_MODEL_MAX_ATTEMPTS` (3) calls in all, counted in the claim row so restarts and
+   other workers share the count. Each attempt counts as a request and its token reservation is
+   given back. After the last, the result is **stored** as `escalate_to_human` with the failure's
+   code, so a person sees it; it is not dead-lettered. **Infrastructure errors** (Postgres,
+   Redis, a bug in the run) are raised: the worker retries with backoff and dead-letters like any
+   other worker, and the claim is released first.
+
+The process builds its provider before it reads anything, so a missing key stops it at start.
+It does not read the stream's history (`new_messages_only`).
+
+## Providers
+
+All implement `ModelProvider` and only write words: no tools, no connections.
+
+| Setting `INVESTIGATOR_PROVIDER` | Goes to | Notes |
+|---|---|---|
+| `fake` (default) | nowhere | Deterministic, for tests and the gate. |
+| `groq` | `https://api.groq.com/openai/v1/chat/completions` | Host fixed in code; OpenAI-compatible; `response_format: json_object`. Model: `INVESTIGATOR_GROQ_MODEL`. |
+| `ollama` | `INVESTIGATOR_OLLAMA_URL` + `/api/chat` | `https` always; plain `http` only to `localhost`, `127.0.0.1` or `::1` and only with `INVESTIGATOR_ALLOW_INSECURE_OLLAMA`. No credentials, query or fragment in the URL. Model: `INVESTIGATOR_OLLAMA_MODEL`. |
+
+Every request has `temperature` 0 and `max_tokens` (`num_predict` for Ollama) equal to
+`INVESTIGATOR_MAX_OUTPUT_TOKENS`, the same number the budget reserved. Limits: connect timeout,
+a total timeout (`INVESTIGATOR_MODEL_TIMEOUT_SECONDS`, covering the retries below), an answer
+cap (`INVESTIGATOR_RESPONSE_MAX_BYTES`, read as a stream and refused when longer), **no
+redirects** (a 3xx is an error), **no proxy** from the environment. A 429 or 5xx is retried up to
+`INVESTIGATOR_HTTP_RETRIES` times with backoff; `Retry-After` (seconds only) is obeyed up to
+`INVESTIGATOR_RETRY_AFTER_CAP_SECONDS`. Anything else becomes a `ProviderError` whose only
+content is a code (`rate_limited`, `server_error`, `auth_failed`, `http_error`,
+`malformed_response`, `response_too_large`, `redirect_refused`, `timeout`, `connection`): the
+graph turns it into `model_error`, so no failure crashes the worker and none quotes a URL, a
+header or a body.
+
+The **key**: `INVESTIGATOR_GROQ_API_KEY_ENV` names the variable (default `GROQ_API_KEY`); it is
+read once at start, must be printable ASCII of at most 512 characters, is held in an object whose
+`repr` is `Secret(***)`, and is placed only in the request's `Authorization` header. A test
+captures logs, spans, exception text and reprs after a failing call and finds no trace of it.
+Tests run against a local HTTP server that mimics both answer shapes; **no test and no gate check
+calls the real Groq API**, so the real API's behaviour is not verified here.
+
+## Budgets
+
+Per organization: `investigator_enabled` (default **off**), a daily token budget and an hourly
+request limit (table `investigator_tenant_settings`; empty means the environment default
+`INVESTIGATOR_DEFAULT_DAILY_TOKENS` 100000 and `INVESTIGATOR_DEFAULT_HOURLY_REQUESTS` 20). For all
+organizations together: `INVESTIGATOR_GLOBAL_DAILY_TOKENS` (500000), a safety net. Days and hours
+are UTC. Free tiers are small, so every number is configurable.
+
+Counters are rows (`investigator_usage` per organization, hour and day; `investigator_global_usage`
+per day) changed only by upserts whose `WHERE` refuses an increase past the limit, in **one
+transaction** for all three, so concurrent workers cannot overspend (tested with 20 racing
+reservations against a limit that fits 5, and with 12 concurrent workers against 3 requests).
+
+1. **Before the call**: reserve one request and `ceil(chars / 3) + max_output_tokens` tokens. A
+   refusal makes **no model call** and the result is `escalate_to_human` with code
+   `budget_exceeded`, stored, with the limit that refused in the span and counter
+   (`hourly_requests`, `daily_tokens` or `global_tokens`).
+2. **After the call**: the reservation is corrected to the tokens the provider reported
+   (`prompt + completion`, or an estimate if it reported none). A failed call gives its tokens
+   back but keeps its request, because it reached the provider.
+
+Known limits: a crash between reserve and correction **leaks the reservation until its hour or
+day ends** (the budget is too small, never too large). The actual use can pass the reservation
+by the estimate's error. Retries of a 429 or 5xx *inside* one call are not counted as separate
+requests. `budget_exceeded` is stored, so when the budget resets the incident is **not**
+investigated again (open item).
+
+## Observability (5b)
+
+Span `investigator.run` also carries `hawkxdr.investigator.provider`, `.model` and `.budget`
+(`none`, `ok` or the limit that refused). Counters: `hawkxdr.investigator.investigations`
+(provider, result_code, action, budget, stored), `.tokens` (provider, kind), `.budget_denials`
+(provider, limit) and `.skipped` (reason). Every attribute is from a closed set; none holds an
+ID or content (a test seeds a canary in the evidence and searches spans, metrics and logs).

@@ -33,6 +33,7 @@ dependencies = [
 hawkxdr-admin = "hawkxdr.tenants.cli:app"
 hawkxdr-mcp-gateway = "hawkxdr.mcp_gateway.__main__:main"
 hawkxdr-alerts = "hawkxdr.alerts.__main__:main"
+hawkxdr-investigator = "hawkxdr.investigator.__main__:main"
 hawkxdr-relay = "hawkxdr.event_bus.__main__:main"
 hawkxdr-worker = "hawkxdr.workers.__main__:main"
 

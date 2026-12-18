@@ -570,10 +570,8 @@ class Gate:
     async def warm_guard(self) -> None:
         """Send throw-away checks so OPA is warm before the real ones; answers are ignored."""
         for _ in range(3):
-            try:
+            with contextlib.suppress(Exception):  # throw-away: only the real checks count
                 await self.guard(self.tenant("A"), "warm-up")
-            except Exception:  # noqa: BLE001, S110 - throw-away: only the real checks count
-                pass
 
     async def guard_allows(self) -> None:
         """Allow a normal input, by policy."""

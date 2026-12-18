@@ -298,3 +298,31 @@ an investigator finds attacks.
   first run after `make up` showed 26 of 28, with the two guard checks answering `block` for
   normal input. It was not reproduced and not investigated further.
 - The fake provider's token counts are `chars / 4` estimates, not measurements.
+
+## Investigator worker, providers and budgets (stage 5b)
+
+Measured 2026-12-18 on the development machine. These are test and gate counts, not model
+quality: **no real model was called** (tests use a local HTTP server that mimics the Groq and
+Ollama answer shapes, and the fake provider), and there is no golden set until 5c.
+
+- New and changed tests: `tests/test_investigator_worker.py` 31 (switch, claims, evidence wait on
+  the real bus, budgets and races, model retries, commands, spans, counters and privacy),
+  `tests/test_investigator_providers.py` 42 (both providers' success, 429 with `Retry-After`, 5xx,
+  malformed and oversized answers, redirects, proxies, key never printed, URL rules),
+  `tests/test_investigator_prompt.py` 2 (pinned prompt hash), and `tests/test_investigator.py`
+  now 67 (two tests added for `block_mcp_tool`). RLS tests cover the three new tenant tables and
+  the platform counter (`tests/test_rls.py`, `tests/test_schema.py`).
+- Full backend suite: 1067 passed and 1 failed. The failure was
+  `test_mcp_gateway.py::test_the_server_is_stateless_and_refuses_bad_tokens_alike`, which passed
+  when run alone straight after (so 1068 of 1068 in the end, one by rerun). It is not in code
+  that 5b touched; the cause is likely its "bad token" (the good token with its last character
+  replaced by `0`), which is the good token when that character already is `0`. Not changed,
+  since it is outside this stage.
+- Policy tests (`make policy`): 101 of 101. `make lint` and `make typecheck` clean.
+- `make gate`: 28 of 28, on the first run after `make up` (which rebuilt the images and started
+  the new `investigator` service, healthy). Stage 5a's first run showed 26 of 28 with cold OPA;
+  the gate now sends three throw-away guard checks first. One passing first run does not prove
+  the flake is gone, only that it did not occur here.
+- Not measured: the latency or cost of a real model call, the rate at which a real model's
+  answers pass the strict schema, and the investigator's throughput.
+

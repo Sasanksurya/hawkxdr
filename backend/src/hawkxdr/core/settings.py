@@ -122,12 +122,49 @@ class GatewayDenialSettings(_EnvSettings):
 
 
 class InvestigatorSettings(_EnvSettings):
-    """Limits of one AI investigation."""
+    """Limits of one AI investigation, the model provider and the default budgets.
+
+    The CLI and the worker read these. Only the *name* of the API key's variable is a setting.
+    """
 
     # The investigator's whole input: header plus masked evidence. Rows beyond it are left out.
     investigator_max_context_bytes: int = Field(default=16_384, ge=4096, le=65_536)
-    # A model that has not answered by then fails closed to a human.
+    # A model that has not answered by then fails closed to a human. This covers the provider's
+    # own retries of 429 and 5xx answers.
     investigator_model_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+
+    # ``fake`` makes no network call. ``groq`` and ``ollama`` send masked incident data out of
+    # the platform, and only for organizations that were switched on.
+    investigator_provider: Literal["fake", "groq", "ollama"] = "fake"
+    investigator_groq_model: str = Field(default="llama-3.3-70b-versatile", min_length=1)
+    investigator_ollama_model: str = Field(default="llama3.1", min_length=1)
+    # The NAME of the environment variable that holds the Groq key. Read once at start.
+    investigator_groq_api_key_env: str = Field(
+        default="GROQ_API_KEY", pattern=r"^[A-Z][A-Z0-9_]{0,63}$"
+    )
+    investigator_ollama_url: str | None = None
+    # Off in production. On, plain http is allowed, to localhost only.
+    investigator_allow_insecure_ollama: bool = False
+    investigator_connect_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    investigator_response_max_bytes: int = Field(default=262_144, ge=1_024, le=4_194_304)
+    # Every request asks for at most this many output tokens, and the budget reserves it.
+    investigator_max_output_tokens: int = Field(default=1_024, ge=64, le=8_192)
+    # Retries of a 429 or 5xx answer inside one model call.
+    investigator_http_retries: int = Field(default=2, ge=0, le=5)
+    investigator_http_retry_base_seconds: float = Field(default=1.0, gt=0, le=30)
+    investigator_retry_after_cap_seconds: float = Field(default=10.0, gt=0, le=60)
+
+    # Defaults for organizations without their own limits. Free tiers are small: tune these.
+    investigator_default_daily_tokens: int = Field(default=100_000, ge=0)
+    investigator_default_hourly_requests: int = Field(default=20, ge=0)
+    # A safety net for all organizations together, per UTC day.
+    investigator_global_daily_tokens: int = Field(default=500_000, ge=0)
+
+    @model_validator(mode="after")
+    def _provider_is_configured(self) -> Self:
+        if self.investigator_provider == "ollama" and not self.investigator_ollama_url:
+            raise ValueError("INVESTIGATOR_OLLAMA_URL is required for the ollama provider")
+        return self
 
 
 class McpScanSettings(_EnvSettings):
@@ -281,6 +318,43 @@ class AlertSettings(WorkerSettings, CryptoSettings, AlertSendSettings):
         if self.alerts_total_timeout_seconds + 3 > self.worker_handler_timeout_seconds:
             raise ValueError(
                 "ALERTS_TOTAL_TIMEOUT_SECONDS must be 3 or more below the handler timeout"
+            )
+        return self
+
+
+class InvestigatorWorkerSettings(WorkerSettings, CryptoSettings, InvestigatorSettings):
+    """Settings for the investigator process. ``DATABASE_URL`` uses ``hawkxdr_app``."""
+
+    investigator_consumer_group: str = Field(default="investigator", min_length=1)
+    # How long to wait for masked evidence, from the incident's last change, before
+    # investigating without it. The wait never uses the dead-letter attempt limit up: it is
+    # bounded by this time, and the limit below leaves room for it.
+    investigator_evidence_wait_seconds: float = Field(
+        default=20.0, ge=0, le=EVIDENCE_WAIT_HARD_MAX_SECONDS
+    )
+    investigator_evidence_poll_seconds: float = Field(default=2.0, gt=0)
+    # Model calls per investigation. A failure after the last one is stored for a person.
+    investigator_model_max_attempts: int = Field(default=3, ge=1, le=10)
+    investigator_model_retry_base_seconds: float = Field(default=5.0, gt=0)
+    investigator_model_retry_max_seconds: float = Field(default=120.0, gt=0)
+    # A call takes the model timeout plus database work, so these are longer than a worker's.
+    worker_handler_timeout_seconds: float = Field(default=60.0, gt=0)
+    worker_claim_idle_seconds: float = Field(default=120.0, gt=0)
+    # Evidence polls, model retries and claim polls are deliveries of the same message.
+    worker_max_attempts: int = Field(default=60, ge=1)
+
+    @model_validator(mode="after")
+    def _limits_fit_together(self) -> Self:
+        polls = math.ceil(
+            self.investigator_evidence_wait_seconds / self.investigator_evidence_poll_seconds
+        )
+        if self.worker_max_attempts < polls + self.investigator_model_max_attempts + 20:
+            raise ValueError(
+                "WORKER_MAX_ATTEMPTS must exceed the evidence polls plus the model attempts by 20"
+            )
+        if self.investigator_model_timeout_seconds + 10 > self.worker_handler_timeout_seconds:
+            raise ValueError(
+                "INVESTIGATOR_MODEL_TIMEOUT_SECONDS must be 10 or more below the handler timeout"
             )
         return self
 

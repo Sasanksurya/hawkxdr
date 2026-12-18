@@ -45,7 +45,9 @@ from hawkxdr.guard.base import Enforcement, FailMode, Severity, TenantGuardSetti
 from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.incidents import service as incidents
 from hawkxdr.incidents.base import Status
+from hawkxdr.investigator import admin as investigator_admin
 from hawkxdr.investigator import service as investigation
+from hawkxdr.investigator.budget import Budget
 from hawkxdr.investigator.providers import FakeProvider
 from hawkxdr.mcp_gateway import events as mcp_events
 from hawkxdr.mcp_gateway import registry as mcp_registry
@@ -286,6 +288,53 @@ def investigate(org_id: OrgId, incident_id: IncidentId) -> None:
 def investigation_show(org_id: OrgId, incident_id: IncidentId) -> None:
     """Show the stored investigation results of an incident, newest first, as JSON."""
     typer.echo(json.dumps(_run(lambda f: investigation.show(f, org_id, incident_id)), indent=2))
+
+
+@app.command()
+def investigator_set(
+    org_id: OrgId,
+    actor: Actor,
+    enable: Annotated[
+        bool | None,
+        typer.Option(
+            "--enable/--disable",
+            help="ON sends MASKED incident data of this organization to the configured model "
+            "provider (outside the platform when it is Groq). Default for every organization: off.",
+        ),
+    ] = None,
+    daily_tokens: Annotated[int | None, typer.Option(min=0, help="Tokens per UTC day.")] = None,
+    hourly_requests: Annotated[
+        int | None, typer.Option(min=0, help="Model requests per UTC hour.")
+    ] = None,
+    clear_limits: Annotated[bool, typer.Option(help="Use the environment defaults.")] = False,
+) -> None:
+    """Switch the AI investigator on or off for an organization and set its limits."""
+    _run(
+        lambda f: investigator_admin.change(
+            f,
+            org_id,
+            actor,
+            enabled=enable,
+            daily_tokens=daily_tokens,
+            hourly_requests=hourly_requests,
+            clear_limits=clear_limits,
+        )
+    )
+    typer.echo(f"investigator settings changed: {org_id}")
+
+
+@app.command()
+def investigator_show(org_id: OrgId) -> None:
+    """Show whether the investigator is on for an organization, and its limits, as JSON."""
+    limits = _settings(InvestigatorSettings)
+    typer.echo(json.dumps(_run(lambda f: Budget(f, limits).show(org_id)), indent=2))
+
+
+@app.command()
+def investigator_usage(org_id: OrgId) -> None:
+    """Show the organization's model requests and tokens in this UTC hour and day, as JSON."""
+    limits = _settings(InvestigatorSettings)
+    typer.echo(json.dumps(_run(lambda f: Budget(f, limits).usage(org_id)), indent=2))
 
 
 @app.command()

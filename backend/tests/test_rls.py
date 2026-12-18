@@ -14,8 +14,10 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import DatabaseSettings
 from tests.conftest import Postgres, Tenant
 
+# Tables that hold no tenant data: one platform-wide counter, with no ID in it.
+PLATFORM_TABLES = {"investigator_global_usage"}
 # Derived from the models, so a new table is covered (or fails) automatically.
-TABLES = sorted(Base.metadata.tables)
+TABLES = sorted(set(Base.metadata.tables) - PLATFORM_TABLES)
 # What the runtime role may not do at all, so that history cannot be rewritten or
 # settings removed without a record of it.
 NO_UPDATE = {
@@ -41,6 +43,9 @@ NO_DELETE = {
     "incident_items",
     "incident_evidence",
     "investigations",
+    "investigator_tenant_settings",
+    "investigator_usage",
+    "investigation_claims",
 }
 
 
@@ -219,7 +224,9 @@ async def test_every_table_forces_rls(engine: AsyncEngine) -> None:
         )
         tables = rows.all()
     assert [name for name, forced, _ in tables if not forced] == []
-    assert sorted(name for name, _, partition in tables if not partition) == TABLES
+    assert sorted(name for name, _, partition in tables if not partition) == sorted(
+        [*TABLES, *PLATFORM_TABLES]
+    )
 
 
 @pytest.fixture
