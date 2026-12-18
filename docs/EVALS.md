@@ -283,3 +283,18 @@ benchmarks.
 - Not measured: the latency the argument check and the guard add to a call, and the cost of a
   denial event. The guard's own latency is in the Stage 2 section; the gateway adds one more
   OPA call per allowed call, which is not measured here.
+
+## AI investigator core (stage 5a)
+
+Measured 2026-12-18 on the development machine; these are test and gate counts, not model
+quality. There is **no real model** in 5a and no golden set (5c), so nothing here says how well
+an investigator finds attacks.
+
+- `tests/test_investigator.py`: 65 tests (schema strictness and rejected replies, context
+  allowlist and cap, each action's target and fit rule, each downgrade rule, an obeyed injection,
+  idempotent and concurrent runs, re-investigation after an escalation, append-only grants,
+  cross-tenant access, logs and spans, the admin commands).
+- Full backend suite: 967 passed. Policy tests: 101 of 101. Gate: 28 of 28 on a second run; the
+  first run after `make up` showed 26 of 28, with the two guard checks answering `block` for
+  normal input. It was not reproduced and not investigated further.
+- The fake provider's token counts are `chars / 4` estimates, not measurements.

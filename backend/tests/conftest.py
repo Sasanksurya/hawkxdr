@@ -44,6 +44,7 @@ from hawkxdr.core.db.models import (
     IncidentEvidence,
     IncidentItem,
     IncidentRecord,
+    Investigation,
     McpGatewayEvent,
     McpServer,
     McpTool,
@@ -497,6 +498,23 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 status="masked",
                 untrusted_fields={},
                 mask_counts={},
+            )
+        )
+        session.add(
+            Investigation(
+                org_id=org_id,
+                incident_id=incident_id,
+                prompt_version="seed",
+                prompt_sha256="0" * 64,
+                model_name="seed",
+                model_version="seed",
+                incident_severity="low",
+                incident_item_count=1,
+                recommended_action="escalate_to_human",
+                status="rejected",
+                result_code="seed",
+                input_tokens=0,
+                output_tokens=0,
             )
         )
         session.add(

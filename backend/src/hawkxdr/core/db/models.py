@@ -532,3 +532,46 @@ class AgentToken(UuidPrimaryKey, Base):
     last_used_at: Mapped[datetime | None]
     created_by: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Investigation(UuidPrimaryKey, Base):
+    """What the AI investigator concluded about an incident. Append-only; no raw evidence."""
+
+    __tablename__ = "investigations"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "incident_id"], ["incidents.org_id", "incidents.id"]),
+        # One current result per incident, prompt version and severity: re-running changes
+        # nothing, and an escalation to a higher severity allows a new one.
+        UniqueConstraint(
+            "org_id",
+            "incident_id",
+            "prompt_version",
+            "incident_severity",
+            name="uq_investigations_key",
+        ),
+        Index(None, "org_id", "incident_id"),
+        {"comment": "AI investigator results. Report text is untrusted model output."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    incident_id: Mapped[UUID]
+    prompt_version: Mapped[str] = mapped_column(String(40))
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    model_name: Mapped[str] = mapped_column(String(100))
+    model_version: Mapped[str] = mapped_column(String(100))
+    incident_severity: Mapped[str] = mapped_column(String(8))
+    """The incident's severity when it was investigated."""
+    incident_item_count: Mapped[int] = mapped_column(Integer)
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    """The validated report, or none if the model's reply was rejected. Untrusted text."""
+    model_action: Mapped[str | None] = mapped_column(String(32))
+    """What the model recommended. ``recommended_action`` is what code allowed."""
+    recommended_action: Mapped[str] = mapped_column(String(32))
+    target: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    """``{kind, id}``, derived by code from the incident. Never from report text."""
+    needs_human_target: Mapped[bool] = mapped_column(server_default=text("false"))
+    status: Mapped[str] = mapped_column(String(9))
+    result_code: Mapped[str] = mapped_column(String(40))
+    input_tokens: Mapped[int] = mapped_column(Integer)
+    output_tokens: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

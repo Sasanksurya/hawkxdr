@@ -33,6 +33,11 @@
   - [x] 4c argument checks, guard rules on arguments, gateway events and incidents
     (`mcp_rug_pull`, `repeated_gateway_denials`, `mcp-gateway-denials`, three more gate checks)
 - [ ] 5 AI investigator + evals
+  - [x] 5a core: LangGraph graph, strict report, closed action list with code-derived targets,
+    fake provider, `investigations` table (migration `0013`), `investigate` and
+    `investigation-show` commands (`docs/INVESTIGATOR.md`)
+  - [ ] 5b worker, real providers (Groq, Ollama), budgets
+  - [ ] 5c golden-set evals
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
@@ -242,3 +247,25 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - A rug pull is still seen only on the next call after the TTL (4b): the incident opens when
   the call is denied, not when the upstream changes.
 - CI changes for 4c have not run on GitHub (not pushed).
+
+## Open after 5a
+- **No worker and no real model.** Nothing investigates an incident by itself; only the admin
+  command does, with the fake provider, which picks an action from the rule name. Nothing measures
+  how good a real model's reports are (5b, 5c).
+- **No budgets.** Token counts are stored (estimates for the fake) but nothing limits spend or
+  rate (5b).
+- **Prompt version is a name.** Editing `prompts/investigator_v1.md` without a new name is not
+  stopped; results are reused by name, and the stored hash would then differ from the file.
+- **Nothing consumes results yet.** No approval, alert or console shows them (6, 7). Report text
+  is untrusted; a consumer must escape and label it (`docs/INVESTIGATOR.md`).
+- **`disable_api_key` always needs a person to choose the key**; incidents carry no key ID.
+- **`block_mcp_tool` depends on masked names matching the registry.** A server or tool name that
+  masking changes finds no match and escalates.
+- **A failure a later run may fix is not stored**, so a failing model leaves no record except
+  a log line and a span.
+- **The tool target is the registered tool of the incident's application only**; a gateway
+  denial for a tool the gateway never registered cannot be blocked from here.
+- Importing `langgraph` prints a `LangChainPendingDeprecationWarning` from its checkpoint package.
+- The first `make gate` after `make up` showed 26 of 28 (two guard checks answered `block`); a
+  second run passed 28 of 28. Not reproduced, cause unknown.
+- CI changes for 5a have not run on GitHub (not pushed).

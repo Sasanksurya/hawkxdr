@@ -25,9 +25,11 @@ NO_UPDATE = {
     "correlation_signals",
     "mcp_tool_changes",
     "mcp_gateway_events",
+    "investigations",
 }
 # Tables where only these columns may be updated, whatever the row.
-UPDATE_ONLY = {"agent_tokens": "revoked_at"}
+# The column a test may name where a table has no ``updated_at``.
+UPDATE_ONLY = {"agent_tokens": "revoked_at", "investigations": "result_code"}
 NO_DELETE = {
     "agent_tokens",
     "mcp_tool_changes",
@@ -38,6 +40,7 @@ NO_DELETE = {
     "incidents",
     "incident_items",
     "incident_evidence",
+    "investigations",
 }
 
 
