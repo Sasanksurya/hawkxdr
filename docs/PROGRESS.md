@@ -36,7 +36,9 @@
   - [x] 5a core: LangGraph graph, strict report, closed action list with code-derived targets,
     fake provider, `investigations` table (migration `0013`), `investigate` and
     `investigation-show` commands (`docs/INVESTIGATOR.md`)
-  - [ ] 5b worker, real providers (Groq, Ollama), budgets
+  - [x] 5b worker (`hawkxdr-investigator`), Groq and Ollama providers, per-organization switch
+    and budgets, claims, migration `0014`, `investigator-set/show/usage` commands, review fixes
+    (`docs/INVESTIGATOR.md`)
   - [ ] 5c golden-set evals
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
@@ -269,3 +271,38 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - The first `make gate` after `make up` showed 26 of 28 (two guard checks answered `block`); a
   second run passed 28 of 28. Not reproduced, cause unknown.
 - CI changes for 5a have not run on GitHub (not pushed).
+
+## Open after 5b
+Resolved from 5a: the worker, the real providers, budgets, the unpinned prompt (a test pins each
+version's hash), `block_mcp_tool` fitting for caller-side denials (now tool-side reasons only:
+`upstream_changed`, `flagged`), a failing model leaving no record (stored after its retries), and
+the cold-OPA gate flake (the gate warms OPA first; see `docs/EVALS.md`).
+
+- **The real providers were never run against the real APIs.** Tests use a local server that
+  mimics the Groq and Ollama answer shapes. A change in either API's real answers, limits or
+  model names is not noticed until someone runs it. No real model's report quality is measured
+  (5c).
+- **`budget_exceeded` is stored and not retried after the budget resets.** The incident keeps the
+  result for its prompt version and severity; a person (or an escalation to a new severity, or a
+  new prompt version) is what investigates it again.
+- **A crash between reserve and correction leaks the reservation** until its UTC hour or day ends.
+  Actual use can also pass the reservation by the estimate's error (`chars / 3`).
+- **Retries inside one call (429/5xx) are not counted as separate requests**, and Groq's
+  per-minute limits are not tracked: a persistent 429 becomes `model_error`.
+- **A crash after the model answered and before the result was stored** can call the model again
+  once the lease ends (at-least-once; the budget counts both).
+- **Switching on does not investigate old incidents**, and an incident seen while the
+  organization was off is investigated only if its message comes again (a replay).
+- **The switch is self-declared and not audited or hash chained** (6): the change is a log line
+  with the actor's name, like other admin commands. There is no per-tenant choice of provider or
+  model; both are the process's settings.
+- **The wait for evidence is timed from the message's `received_at`** (the platform's clock). A
+  badly skewed clock between processes shortens or lengthens it.
+- **A model failure is stored with its own code** (`model_error` or `model_timeout`), not
+  always `model_error`.
+- The investigator needs `WORKER_MAX_ATTEMPTS` ≥ polls + model attempts + 20; the settings refuse
+  less. Replicas share claims and budgets through Postgres, so more of them add no spend.
+- `investigator_global_usage` has a policy that allows every row (it holds no tenant data).
+- `tests/test_mcp_gateway.py::test_the_server_is_stateless_and_refuses_bad_tokens_alike` failed
+  once in the full run and passed on rerun (see `docs/EVALS.md`); a pre-existing flake outside 5b.
+- CI changes for 5b have not run on GitHub (not pushed).

@@ -8,7 +8,7 @@ kept except the validated report.
 
 import asyncio
 from dataclasses import dataclass
-from typing import Literal, TypedDict
+from typing import Any, Literal, Protocol, TypedDict
 
 import structlog
 from langgraph.errors import GraphRecursionError
@@ -43,6 +43,8 @@ class Outcome:
     output_tokens: int
     persist: bool
     """False for a failure that a later run may fix: a model error or evidence not ready."""
+    budget: str = "none"
+    """``none`` (no gate), ``ok`` or the limit that refused: a closed set of words."""
 
 
 class State(TypedDict, total=False):
@@ -53,7 +55,24 @@ class State(TypedDict, total=False):
     reply: ModelReply
     report: Report | None
     failure: str
+    budget: str
     outcome: Outcome
+
+
+class Gate(Protocol):
+    """Decides, before each model call, whether the budget allows it, and records the use."""
+
+    async def reserve(self, request: ModelRequest) -> Any | str:
+        """Return a ticket, or the word of the limit that refused."""
+        ...
+
+    async def settle(self, ticket: Any, reply: ModelReply | None) -> None:
+        """Record the tokens used, or give the reservation back when ``reply`` is ``None``."""
+        ...
+
+
+# A model failure that a later delivery may fix.
+MODEL_FAILURES = frozenset({"model_error", "model_timeout"})
 
 
 @dataclass(slots=True)
@@ -66,6 +85,11 @@ class Dependencies:
     pseudonyms: Pseudonymizer
     max_context_bytes: int
     model_timeout_seconds: float
+    gate: Gate | None = None
+    store_model_failure: bool = False
+    """Store a model failure for a person instead of leaving it to be retried."""
+    store_unavailable: bool = False
+    """Store ``evidence_unavailable`` for a person (the wait for evidence is over)."""
 
 
 def _escalate(
@@ -75,6 +99,7 @@ def _escalate(
     state: State,
     report: Report | None = None,
     model: Action | None = None,
+    budget: str | None = None,
 ) -> Outcome:
     reply = state.get("reply")
     return Outcome(
@@ -87,6 +112,7 @@ def _escalate(
         reply.input_tokens if reply else 0,
         reply.output_tokens if reply else 0,
         persist,
+        state.get("budget", "none") if budget is None else budget,
     )
 
 
@@ -102,16 +128,37 @@ def build(deps: Dependencies) -> CompiledStateGraph[State, None, State, State]:
 
     async def analyze(state: State) -> State:
         request = ModelRequest(deps.prompt.text, state["context"].text)
+        ticket = None
+        if deps.gate is not None:
+            granted = await deps.gate.reserve(request)
+            if isinstance(granted, str):
+                # No model call. The word is the limit that refused.
+                return {"failure": "budget_exceeded", "budget": granted}
+            ticket = granted
         try:
             async with asyncio.timeout(deps.model_timeout_seconds):
                 reply = await deps.provider.complete(request)
+        except asyncio.CancelledError:
+            if deps.gate is not None:
+                await asyncio.shield(deps.gate.settle(ticket, None))
+            raise
         except TimeoutError:
-            return {"failure": "model_timeout"}
+            if deps.gate is not None:
+                await deps.gate.settle(ticket, None)
+            return {"failure": "model_timeout", "budget": "ok"}
         except Exception as error:
-            # Only the class name: the message may quote the request or a credential.
-            log.warning("investigator_model_error", error_class=type(error).__name__)
-            return {"failure": "model_error"}
-        return {"reply": reply}
+            # Only the class and code: the message may quote the request or a credential.
+            log.warning(
+                "investigator_model_error",
+                error_class=type(error).__name__,
+                code=getattr(error, "code", None),
+            )
+            if deps.gate is not None:
+                await deps.gate.settle(ticket, None)
+            return {"failure": "model_error", "budget": "ok"}
+        if deps.gate is not None:
+            await deps.gate.settle(ticket, reply)
+        return {"reply": reply, "budget": "ok" if deps.gate else "none"}
 
     async def validate(state: State) -> State:
         report = parse_report(state["reply"].text)
@@ -166,6 +213,7 @@ def build(deps: Dependencies) -> CompiledStateGraph[State, None, State, State]:
             reply.input_tokens,
             reply.output_tokens,
             True,
+            state.get("budget", "none"),
         )
         return {"outcome": outcome}
 
@@ -173,7 +221,12 @@ def build(deps: Dependencies) -> CompiledStateGraph[State, None, State, State]:
         if "outcome" in state:
             return {}
         failure = state.get("failure", "internal_error")
-        return {"outcome": _escalate(failure, persist=failure == "rejected_invalid", state=state)}
+        persist = (
+            failure in {"rejected_invalid", "budget_exceeded"}
+            or (failure in MODEL_FAILURES and deps.store_model_failure)
+            or (failure == "evidence_unavailable" and deps.store_unavailable)
+        )
+        return {"outcome": _escalate(failure, persist=persist, state=state)}
 
     def after_load(state: State) -> Literal["analyze", "result"]:
         return "result" if "failure" in state else "analyze"

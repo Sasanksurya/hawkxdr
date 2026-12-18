@@ -377,7 +377,10 @@ async def test_block_mcp_tool_needs_exactly_one_unblocked_registered_tool(
         "blocked": [("s3", "c")],
     }
     for name, names in cases.items():
-        rows = [("gateway_denial", {"reason": "r", "server": s, "tool": t}) for s, t in names]
+        rows = [
+            ("gateway_denial", {"reason": "upstream_changed", "server": s, "tool": t})
+            for s, t in names
+        ]
         incident_id, _ = await make_incident(factory, tenant, rule="mcp_rug_pull", rows=rows)
         result, _ = await run(factory, tenant, incident_id)
         assert result["recommended_action"] == "escalate_to_human", name
@@ -812,3 +815,34 @@ async def test_the_command_investigates_and_shows(
         ["investigate", "--org-id", str(tenant.org_id), "--incident-id", str(uuid4())],
     )
     assert missing.exit_code == 1
+
+
+async def test_block_mcp_tool_fits_only_for_tool_side_reasons(
+    factory: SessionFactory, tenant: Tenant
+) -> None:
+    await add_tool(factory, tenant, "srv", "send_mail")
+    fits = {"upstream_changed": True, "flagged": True}
+    for reason in ("upstream_changed", "flagged", "out_of_scope", "invalid_arguments", "blocked"):
+        rows = [("gateway_denial", {"reason": reason, "server": "srv", "tool": "send_mail"})]
+        incident_id, _ = await make_incident(factory, tenant, rule="mcp_rug_pull", rows=rows)
+        result, _ = await run(factory, tenant, incident_id)
+        if fits.get(reason):
+            assert result["recommended_action"] == "block_mcp_tool", reason
+        else:
+            assert result["recommended_action"] == "escalate_to_human", reason
+            assert result["result_code"] == "downgraded_no_fit", reason
+            assert result["target"] is None, reason
+
+
+async def test_a_caller_side_denial_does_not_hide_a_tool_side_one(
+    factory: SessionFactory, tenant: Tenant
+) -> None:
+    tool_id = await add_tool(factory, tenant, "srv", "send_mail")
+    await add_tool(factory, tenant, "other", "healthy")
+    rows = [
+        ("gateway_denial", {"reason": "out_of_scope", "server": "other", "tool": "healthy"}),
+        ("gateway_denial", {"reason": "upstream_changed", "server": "srv", "tool": "send_mail"}),
+    ]
+    incident_id, _ = await make_incident(factory, tenant, rule="mcp_rug_pull", rows=rows)
+    result, _ = await run(factory, tenant, incident_id)
+    assert result["target"] == {"kind": "mcp_tool", "id": str(tool_id)}

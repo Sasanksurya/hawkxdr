@@ -108,11 +108,22 @@ async def _revoke_fit(factory: SessionFactory, facts: Facts) -> Fit:
         return Fit(False)
 
 
+# Blocking a tool fits only when the tool is the problem. A caller-side denial (``out_of_scope``,
+# ``blocked``, ``invalid_arguments``...) says the caller is wrong; blocking a healthy tool would
+# be the wrong remedy for it.
+TOOL_SIDE_REASONS = frozenset({"upstream_changed", "flagged"})
+
+
 def _named_tools(facts: Facts) -> set[tuple[str, str]]:
     names: set[tuple[str, str]] = set()
     for _, kind, fields in facts.evidence:
         server, tool = fields.get("server"), fields.get("tool")
-        if kind == "gateway_denial" and isinstance(server, str) and isinstance(tool, str):
+        if (
+            kind == "gateway_denial"
+            and fields.get("reason") in TOOL_SIDE_REASONS
+            and isinstance(server, str)
+            and isinstance(tool, str)
+        ):
             names.add((server, tool))
     return names
 

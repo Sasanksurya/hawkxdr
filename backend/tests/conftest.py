@@ -45,6 +45,9 @@ from hawkxdr.core.db.models import (
     IncidentItem,
     IncidentRecord,
     Investigation,
+    InvestigationClaim,
+    InvestigatorTenantSettings,
+    InvestigatorUsage,
     McpGatewayEvent,
     McpServer,
     McpTool,
@@ -515,6 +518,22 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 result_code="seed",
                 input_tokens=0,
                 output_tokens=0,
+            )
+        )
+        session.add(InvestigatorTenantSettings(org_id=org_id))
+        session.add(
+            InvestigatorUsage(
+                org_id=org_id, bucket_kind="day", bucket_start=seen_at.replace(hour=0, minute=0)
+            )
+        )
+        session.add(
+            InvestigationClaim(
+                org_id=org_id,
+                incident_id=incident_id,
+                prompt_version="seed",
+                incident_severity="low",
+                attempts=1,
+                lease_until=seen_at,
             )
         )
         session.add(

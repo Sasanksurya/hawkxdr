@@ -239,6 +239,42 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
+  # Investigates incidents with an AI model, within budgets. Its own consumer group. It does
+  # nothing for an organization until `hawkxdr-admin investigator-set --enable` is run for it,
+  # because masked incident data would leave the platform (see docs/INVESTIGATOR.md). The
+  # provider is `fake` (no network) unless INVESTIGATOR_PROVIDER says otherwise.
+  investigator:
+    <<: *app-image
+    command: ["hawkxdr-investigator"]
+    environment:
+      <<: *tracing
+      DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
+      REDIS_URL: redis://redis:6379/0
+      HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
+      HAWKXDR_MASTER_KEY_VERSION: ${HAWKXDR_MASTER_KEY_VERSION:-1}
+      INVESTIGATOR_PROVIDER: ${INVESTIGATOR_PROVIDER:-fake}
+      INVESTIGATOR_GROQ_MODEL: ${INVESTIGATOR_GROQ_MODEL:-llama-3.3-70b-versatile}
+      INVESTIGATOR_OLLAMA_MODEL: ${INVESTIGATOR_OLLAMA_MODEL:-llama3.1}
+      INVESTIGATOR_OLLAMA_URL: ${INVESTIGATOR_OLLAMA_URL:-}
+      INVESTIGATOR_ALLOW_INSECURE_OLLAMA: ${INVESTIGATOR_ALLOW_INSECURE_OLLAMA:-false}
+      INVESTIGATOR_GROQ_API_KEY_ENV: ${INVESTIGATOR_GROQ_API_KEY_ENV:-GROQ_API_KEY}
+      # The key itself: only the variable that INVESTIGATOR_GROQ_API_KEY_ENV names is passed.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      INVESTIGATOR_DEFAULT_DAILY_TOKENS: ${INVESTIGATOR_DEFAULT_DAILY_TOKENS:-100000}
+      INVESTIGATOR_DEFAULT_HOURLY_REQUESTS: ${INVESTIGATOR_DEFAULT_HOURLY_REQUESTS:-20}
+      INVESTIGATOR_GLOBAL_DAILY_TOKENS: ${INVESTIGATOR_GLOBAL_DAILY_TOKENS:-500000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck: *heartbeat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 90s
+    restart: unless-stopped
+
   # The MCP gateway: agents connect here with an agent token, and it forwards approved tool
   # calls to the upstream servers. Stateless, so it can be scaled. The admin CLI is also run
   # in this container for upstream commands, because the container may reach upstreams.

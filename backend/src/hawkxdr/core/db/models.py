@@ -1,10 +1,11 @@
 """ORM models. The schema itself is defined by the Alembic migrations."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -575,3 +576,61 @@ class Investigation(UuidPrimaryKey, Base):
     input_tokens: Mapped[int] = mapped_column(Integer)
     output_tokens: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class InvestigatorTenantSettings(Timestamps, Base):
+    """Whether masked incident data may go to an AI model for one organization. No row: off."""
+
+    __tablename__ = "investigator_tenant_settings"
+    __table_args__ = (
+        {"comment": "Whether masked incident data may be sent to an AI model, and the limits."},
+    )
+
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(server_default=text("false"))
+    daily_token_budget: Mapped[int | None] = mapped_column(BigInteger)
+    hourly_request_limit: Mapped[int | None] = mapped_column(Integer)
+    """Empty limits mean the environment default."""
+
+
+class InvestigatorUsage(Timestamps, Base):
+    """Model tokens and requests used by an organization in one UTC hour or day."""
+
+    __tablename__ = "investigator_usage"
+    __table_args__ = (
+        {"comment": "Model tokens and requests used per organization and hour or day (UTC)."},
+    )
+
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    bucket_kind: Mapped[str] = mapped_column(String(4), primary_key=True)
+    bucket_start: Mapped[datetime] = mapped_column(primary_key=True)
+    tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    requests: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+
+
+class InvestigatorGlobalUsage(Base):
+    """Model tokens used by every organization in one UTC day. Holds no tenant data."""
+
+    __tablename__ = "investigator_global_usage"
+    __table_args__ = ({"comment": "Model tokens used by all organizations per day (UTC)."},)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class InvestigationClaim(Timestamps, Base):
+    """Who may call the model for one investigation, and how many attempts it has had."""
+
+    __tablename__ = "investigation_claims"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "incident_id"], ["incidents.org_id", "incidents.id"]),
+        {"comment": "Which worker may call the model for an investigation, and how often it did."},
+    )
+
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    incident_id: Mapped[UUID] = mapped_column(primary_key=True)
+    prompt_version: Mapped[str] = mapped_column(String(40), primary_key=True)
+    incident_severity: Mapped[str] = mapped_column(String(8), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    lease_until: Mapped[datetime]
