@@ -113,6 +113,14 @@ class GuardSettings(_EnvSettings):
         return self
 
 
+class GatewayDenialSettings(_EnvSettings):
+    """When repeated gateway denials become an incident. Read by the correlation rule."""
+
+    # N security denials by one token or application within the window open an incident.
+    mcp_denial_incident_threshold: int = Field(default=5, ge=2, le=1000)
+    mcp_denial_incident_window_seconds: int = Field(default=600, ge=10, le=86_400)
+
+
 class McpScanSettings(_EnvSettings):
     """The admin CLI's scan of MCP tool text with the guard policy."""
 
@@ -288,7 +296,12 @@ class McpUpstreamSettings(_EnvSettings):
 
 
 class McpGatewaySettings(
-    DatabaseSettings, CryptoSettings, McpUpstreamSettings, McpScanSettings, AgentTokenSettings
+    DatabaseSettings,
+    CryptoSettings,
+    McpUpstreamSettings,
+    McpScanSettings,
+    AgentTokenSettings,
+    GuardSettings,
 ):
     """Settings for the MCP gateway process. ``DATABASE_URL`` uses the ``hawkxdr_app`` role."""
 
@@ -303,3 +316,15 @@ class McpGatewaySettings(
     mcp_gateway_max_concurrent_per_token: int = Field(default=8, ge=1, le=1000)
     # A token's last_used_at is written at most this often.
     mcp_gateway_last_used_interval_seconds: float = Field(default=60.0, gt=0)
+    # Tool arguments larger, deeper or with more keys than this are denied before any rule
+    # or upstream sees them. The size is measured as compact JSON in UTF-8 and must not
+    # exceed the guard's content limit, or the guard would only ever see "too large".
+    mcp_args_max_bytes: int = Field(default=32_768, ge=1)
+    mcp_args_max_depth: int = Field(default=16, ge=1, le=64)
+    mcp_args_max_keys: int = Field(default=200, ge=1)
+
+    @model_validator(mode="after")
+    def _arguments_fit_the_guard(self) -> Self:
+        if self.mcp_args_max_bytes > self.guard_max_content_bytes:
+            raise ValueError("MCP_ARGS_MAX_BYTES must not exceed GUARD_MAX_CONTENT_BYTES")
+        return self

@@ -23,13 +23,15 @@
   - [x] 3b PII-masked evidence (Presidio in the workers, `incidents-show`, one more gate check)
   - [x] 3c Slack and generic webhook alerts (`hawkxdr-alerts`, `hawkxdr-admin alerts-*`, signed
     webhooks, SSRF guard, delivery records, two more gate checks; see `docs/ALERTS.md`)
-- [ ] 4 MCP gateway
+- [x] 4 MCP gateway — gate: out-of-scope denied, poisoned description blocked, injected argument
+  blocked, rug pull gives a denial, one critical incident and one signed alert
   - [x] 4a tool registry, per-app allowlist, pinned descriptions, `hawkxdr-admin mcp-*` (data
     model and decision logic only)
   - [x] 4b gateway server and agent tokens (`hawkxdr-mcp-gateway`, `POST /v1/agent-tokens`,
     `mcp-server-connect`, `mcp-sync-live`, `agent-token-*`, rug-pull check on the call path,
     five more gate checks; see `docs/MCP_GATEWAY.md`)
-  - [ ] 4c argument checks and incidents
+  - [x] 4c argument checks, guard rules on arguments, gateway events and incidents
+    (`mcp_rug_pull`, `repeated_gateway_denials`, `mcp-gateway-denials`, three more gate checks)
 - [ ] 5 AI investigator + evals
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
@@ -212,3 +214,31 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
   insecure switch on for the gateway for the length of the run. A real `https` upstream is not
   exercised by the gate (the SSRF rules are tested without a network).
 - CI changes for 4b have not run on GitHub (not pushed).
+
+## Open after 4c
+- **Results are not scanned.** The guard's `output` rules cover secrets and personal data, not
+  injected instructions, so a result is passed on as data (size-capped). Deferred on purpose;
+  see `docs/DECISIONS.md` (Stage 4c).
+- **Regex `pattern` in a pinned schema is not bounded.** Validation refuses remote and
+  recursive references and caps arguments, but a catastrophic `pattern` in a schema that an
+  admin approved runs on the gateway's event loop. Approval is a review of the schema; a tool
+  with a hostile `pattern` is not caught by the scan.
+- **No rate limit on denial events.** A client in a denial loop writes one event and one outbox
+  row per call (`too_many_calls` is the only exception), and those rows count toward the outbox
+  limit that returns 503 on `/v1/events`.
+- **The `upstream_changed` event is atomic with the block; other denial events are best effort.**
+  A crash or a database failure between the verdict and its event loses that event (and so
+  its count toward `repeated_gateway_denials`), never a guard decision.
+- `mcp_gateway_events` is never pruned (9).
+- `invalid_arguments` and a guard block on an invalid-and-injected call: the cheap check
+  answers first, so such a call leaves no guard decision.
+- A guard block counts under the guard's rules (`repeated_guard_blocks`, 5 within 10 minutes
+  by application) and not under `repeated_gateway_denials`. A rate of blocked calls below that
+  opens no incident.
+- Guard identity is the application, so a noisy application can hide one bad token among its
+  own; incidents by token come only from `repeated_gateway_denials`.
+- The denial threshold and window are read from the environment when a worker starts: workers
+  must be restarted together to change them.
+- A rug pull is still seen only on the next call after the TTL (4b): the incident opens when
+  the call is denied, not when the upstream changes.
+- CI changes for 4c have not run on GitHub (not pushed).

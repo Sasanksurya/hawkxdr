@@ -4,7 +4,7 @@ Descriptions and schemas are untrusted data. Logs and the change log carry IDs a
 """
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -42,6 +42,8 @@ class SyncResult:
     unchanged: int = 0
     scan_unavailable: int = 0
     tool_ids: dict[str, UUID] = field(default_factory=dict)
+    changed_names: list[str] = field(default_factory=list)
+    """Names of pinned tools whose description or schema differs from the pin."""
 
 
 def _stored(row: McpTool) -> StoredTool:
@@ -184,8 +186,12 @@ async def sync_tools(
     server_id: UUID,
     reported: Sequence[ToolContent],
     actor: str,
+    on_changed: Callable[[AsyncSession, Sequence[str]], Awaitable[None]] | None = None,
 ) -> SyncResult:
     """Pin a server's report, and rescan the tools it did not report.
+
+    ``on_changed`` runs inside the same transaction as the blocks, with the names of the
+    tools that changed, so a block never commits without what ``on_changed`` writes.
 
     New tools start ``pending_review``. A tool whose description or schema differs from the
     pin becomes ``blocked``, with its new content stored and the old hashes in the change
@@ -238,6 +244,8 @@ async def sync_tools(
                 continue
             outcome = reconcile(_stored(row), *key, scans[key])
             _apply(session, org_id, server_id, row, None, outcome, actor=SYSTEM, result=result)
+        if on_changed is not None and result.changed_names:
+            await on_changed(session, tuple(result.changed_names))
     log.info(
         "mcp_synced", org_id=str(org_id), server_id=str(server_id), added=result.added,
         changed=result.changed, blocked=result.blocked, rescanned=result.rescanned,
@@ -275,6 +283,7 @@ def _apply(
         result.added += 1
     elif outcome.kind is Kind.CHANGED:
         result.changed += 1
+        result.changed_names.append(row.name)
     elif outcome.kind is Kind.BLOCKED:
         result.blocked += 1
     else:

@@ -35,6 +35,7 @@ from hawkxdr.core.db.models import (
     IncidentEvidence,
     IncidentItem,
     IncidentRecord,
+    McpGatewayEvent,
 )
 from hawkxdr.incidents import patterns
 from hawkxdr.incidents.base import ItemType
@@ -171,6 +172,20 @@ def decision_evidence(
     return Evidence(_fit(fields), masking.counts)
 
 
+def gateway_evidence(
+    masker: Masker, server: str, tool: str, reason: str, token_id: str
+) -> Evidence:
+    """Describe a denied gateway call. It holds no arguments; the reason is a fixed code."""
+    masking = _Masking(masker)
+    fields = {
+        "reason": reason,
+        "server": masking.value(server),
+        "tool": masking.value(tool),
+        "token": masking.identity(token_id),
+    }
+    return Evidence(_fit(fields), masking.counts)
+
+
 def _size(fields: dict[str, Any]) -> int:
     return len(json.dumps(fields, separators=(",", ":"), ensure_ascii=False).encode())
 
@@ -269,7 +284,23 @@ class EvidenceBuilder:
         """Read the items' records, and return for each what masks it."""
         events = [item for item in items if item.item_type == ItemType.EVENT]
         decisions = [item for item in items if item.item_type == ItemType.GUARD_DECISION]
+        denials = [item for item in items if item.item_type == ItemType.GATEWAY_DENIAL]
         sources: dict[UUID, Callable[[], Evidence]] = {}
+        if denials:
+            for denial in await session.scalars(
+                select(McpGatewayEvent).where(
+                    McpGatewayEvent.id.in_([item.item_id for item in denials]),
+                    McpGatewayEvent.created_at.in_([item.seen_at for item in denials]),
+                )
+            ):
+                sources[denial.id] = functools.partial(
+                    gateway_evidence,
+                    self._masker,
+                    denial.server,
+                    denial.tool,
+                    denial.reason,
+                    str(denial.token_id),
+                )
         if events:
             for event in await session.scalars(
                 select(Event).where(

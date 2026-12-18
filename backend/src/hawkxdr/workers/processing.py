@@ -6,11 +6,23 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.core.db.engine import SessionFactory
-from hawkxdr.core.db.models import Event, EventProcessing, GuardDecisionRecord, IncidentRecord
+from hawkxdr.core.db.models import (
+    Event,
+    EventProcessing,
+    GuardDecisionRecord,
+    IncidentRecord,
+    McpGatewayEvent,
+)
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.event_bus import Envelope
-from hawkxdr.event_bus.topics import GUARD_DECISION_TYPE, INCIDENT_TYPES
-from hawkxdr.incidents.engine import Change, Correlator, item_from_decision, item_from_event
+from hawkxdr.event_bus.topics import GATEWAY_DENIAL_TYPE, GUARD_DECISION_TYPE, INCIDENT_TYPES
+from hawkxdr.incidents.engine import (
+    Change,
+    Correlator,
+    item_from_decision,
+    item_from_event,
+    item_from_gateway_event,
+)
 from hawkxdr.incidents.evidence import EvidenceBuilder
 from hawkxdr.workers.registry import HandlerContext, HandlerRegistry
 
@@ -33,6 +45,20 @@ async def _decision(session: AsyncSession, envelope: Envelope) -> GuardDecisionR
     if found is None:
         # Decisions are committed before they are published, so this is final.
         raise PermanentError("guard decision not found")
+    return found
+
+
+async def _gateway_event(session: AsyncSession, envelope: Envelope) -> McpGatewayEvent:
+    found = await session.scalar(
+        select(McpGatewayEvent).where(
+            McpGatewayEvent.id == envelope.event_row_id,
+            McpGatewayEvent.created_at == envelope.received_at,
+            McpGatewayEvent.app_id == envelope.app_id,
+        )
+    )
+    if found is None:
+        # Written in the transaction that published it, so this is final.
+        raise PermanentError("gateway event not found")
     return found
 
 
@@ -78,6 +104,9 @@ async def process(
             # Handlers are for events. Decisions are only correlated.
             decision = await _decision(session, envelope)
             changes = await correlator.correlate(session, item_from_decision(decision))
+        elif envelope.type == GATEWAY_DENIAL_TYPE:
+            denial = await _gateway_event(session, envelope)
+            changes = await correlator.correlate(session, item_from_gateway_event(denial))
         else:
             event = await session.scalar(
                 select(Event).where(

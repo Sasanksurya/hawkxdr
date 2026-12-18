@@ -25,11 +25,14 @@ from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.settings import McpGatewaySettings
 from hawkxdr.guard.opa import OpaPolicyEngine
+from hawkxdr.guard.service import Guard
+from hawkxdr.guard.settings import CachedTenantSettings
 from hawkxdr.mcp_gateway import registry, tokens, upstream
 from hawkxdr.mcp_gateway.content import ToolContent
 from hawkxdr.mcp_gateway.gateway import Gateway
 from hawkxdr.mcp_gateway.scan import Scanner
 from hawkxdr.mcp_gateway.server import create_app
+from hawkxdr.tenants import guard_settings
 from tests.conftest import MASTER_KEY, Postgres, Tenant
 
 SCHEMA: dict[str, Any] = {"type": "object", "properties": {"text": {"type": "string"}}}
@@ -185,6 +188,21 @@ def gateway_settings(postgres: Postgres, opa_url: str, **changes: Any) -> McpGat
     return McpGatewaySettings(**values)
 
 
+def guard_for(
+    factory: SessionFactory, settings: McpGatewaySettings, opa_url: str | None = None
+) -> Guard:
+    """Build the guard a gateway uses, on the settings' OPA or on ``opa_url`` (to break it)."""
+    return Guard(
+        OpaPolicyEngine(opa_url or str(settings.opa_url), settings.opa_timeout_seconds),
+        CachedTenantSettings(
+            lambda org_id: guard_settings.load(factory, org_id),
+            settings.guard_settings_cache_seconds,
+        ),
+        factory,
+        settings.guard_max_content_bytes,
+    )
+
+
 def upstream_client(settings: McpGatewaySettings, resolver: Any = None) -> upstream.UpstreamClient:
     policy = upstream.UpstreamPolicy(
         allow_insecure=settings.mcp_allow_insecure_upstreams,
@@ -213,14 +231,25 @@ class World:
     server_name: str
     tool_ids: dict[str, UUID]
     contents: dict[str, ToolContent]
+    guards: list[Guard] = field(default_factory=list)
 
-    def gateway(self, **changes: Any) -> Gateway:
+    async def close(self) -> None:
+        await self.scanner.close()
+        for guard in self.guards:
+            await guard.close()
+
+    def gateway(self, guard: Guard | None = None, **changes: Any) -> Gateway:
         settings = (
             self.settings
             if not changes
             else McpGatewaySettings.model_validate({**self.settings.model_dump(), **changes})
         )
-        return Gateway(settings, self.factory, self.box, upstream_client(settings), self.scanner)
+        if guard is None:
+            guard = guard_for(self.factory, settings)
+            self.guards.append(guard)
+        return Gateway(
+            settings, self.factory, self.box, upstream_client(settings), self.scanner, guard
+        )
 
     async def issue(
         self, *names: str, ttl: int | None = None, max_active: int = 100

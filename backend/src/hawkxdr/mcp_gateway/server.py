@@ -30,10 +30,13 @@ from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import McpGatewaySettings
 from hawkxdr.guard.opa import OpaPolicyEngine
+from hawkxdr.guard.service import Guard
+from hawkxdr.guard.settings import CachedTenantSettings
 from hawkxdr.mcp_gateway.gateway import Denied, Gateway
 from hawkxdr.mcp_gateway.scan import Scanner
 from hawkxdr.mcp_gateway.tokens import Principal
 from hawkxdr.mcp_gateway.upstream import UpstreamClient, UpstreamPolicy
+from hawkxdr.tenants import guard_settings
 
 log = structlog.get_logger(__name__)
 # The SDK's server logs requests at DEBUG, arguments included. Keep it to warnings and errors.
@@ -132,10 +135,20 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         engine = create_engine(config)
+        sessions = create_session_factory(engine)
         scanner = Scanner(OpaPolicyEngine(str(config.opa_url), config.mcp_scan_timeout_seconds))
+        guard = Guard(
+            OpaPolicyEngine(str(config.opa_url), config.opa_timeout_seconds),
+            CachedTenantSettings(
+                lambda org_id: guard_settings.load(sessions, org_id),
+                config.guard_settings_cache_seconds,
+            ),
+            sessions,
+            config.guard_max_content_bytes,
+        )
         gateway = Gateway(
             config,
-            create_session_factory(engine),
+            sessions,
             SecretBox(config.master_key, config.hawkxdr_master_key_version),
             UpstreamClient(
                 UpstreamPolicy(
@@ -146,6 +159,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
                 )
             ),
             scanner,
+            guard,
         )
         manager = StreamableHTTPSessionManager(
             app=_server(gateway),
@@ -163,6 +177,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
                 yield
         finally:
             await scanner.close()
+            await guard.close()
             await engine.dispose()
             tracing.flush()
             log.info("mcp_gateway_stopped")

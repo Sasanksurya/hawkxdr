@@ -44,6 +44,7 @@ from hawkxdr.core.db.models import (
     IncidentEvidence,
     IncidentItem,
     IncidentRecord,
+    McpGatewayEvent,
     McpServer,
     McpTool,
     McpToolChange,
@@ -442,6 +443,16 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 tool_name="seed",
                 kind="added",
                 actor="seed",
+            )
+        )
+        session.add(
+            McpGatewayEvent(
+                org_id=org_id,
+                app_id=app_id,
+                token_id=uuid4(),
+                server="seed",
+                tool="seed",
+                reason="seed",
             )
         )
         session.add(

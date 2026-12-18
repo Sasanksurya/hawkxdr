@@ -254,3 +254,32 @@ detection rates or latency.
   remote `https` upstream, behaviour with many tokens or servers, and how many real rug-pulls
   the hash comparison sees (it sees every change of description or schema text, by
   construction, inside the window).
+
+## MCP argument checks and gateway incidents (stage 4c)
+
+Measured 2026-12-18 on the development machine; these are test and gate counts, not
+benchmarks.
+
+- `tests/test_mcp_gateway_guard.py`: 26 tests, all pass, against real Postgres, a real OPA and a
+  local upstream that records what reaches it. They cover invalid arguments, the pinned schema
+  against a changed live one, size, depth and key caps, a payload exactly at the guard's
+  limit, injections written with JSON escapes and invisible characters, alert-only, dry run, the
+  kill switch, OPA failure (closed and open), the call order, denial events (no arguments, no
+  tokens, no URLs), a failed event write, the atomic rug-pull event, the denial-count command
+  and row-level security of the new table.
+- `tests/test_mcp_gateway_incidents.py`: 8 tests, all pass, through the real relay, workers and
+  alerts process: four denials open nothing and the fifth opens one incident; an upstream outage
+  opens none; five guard blocks are one incident, not two; a rug pull is one critical incident
+  and one signed alert.
+- `pytest` (backend): 894 passed (852 before). The row-level security tests now also cover
+  `mcp_gateway_events`; the incident test that lists the rules lists two more.
+- `make gate`: **28 of 28** pass (25 before). The three new checks: a poisoned description is
+  flagged and cannot be approved or put in a token; an injected argument is blocked and the
+  upstream never receives it; a change after the pin gives one critical incident and one
+  signed alert. The first run after rebuilding the stack failed "guard: normal input allowed"
+  (and the check after it) because the API's first call to a cold OPA missed its 0.1 s
+  timeout and failed closed; the second run passed everything. Not investigated further.
+- `make policy`: 101 of 101 pass (no policy changed).
+- Not measured: the latency the argument check and the guard add to a call, and the cost of a
+  denial event. The guard's own latency is in the Stage 2 section; the gateway adds one more
+  OPA call per allowed call, which is not measured here.

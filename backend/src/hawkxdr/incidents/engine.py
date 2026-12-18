@@ -28,9 +28,11 @@ from hawkxdr.core.db.models import (
     GuardDecisionRecord,
     IncidentItem,
     IncidentRecord,
+    McpGatewayEvent,
     OutboxMessage,
 )
 from hawkxdr.event_bus.topics import (
+    GATEWAY_DENIAL_TYPE,
     GUARD_DECISION_TYPE,
     INCIDENT_ESCALATED_TYPE,
     INCIDENT_OPENED_TYPE,
@@ -86,6 +88,21 @@ def item_from_decision(decision: GuardDecisionRecord) -> Item:
         dry_run=decision.dry_run,
         bypassed=decision.bypassed,
         matches=tuple(_guard_match(match) for match in decision.matches),
+    )
+
+
+def item_from_gateway_event(event: McpGatewayEvent) -> Item:
+    """Read a denied gateway call: identifiers and a reason code, never content."""
+    return Item(
+        id=event.id,
+        type=ItemType.GATEWAY_DENIAL,
+        org_id=event.org_id,
+        app_id=event.app_id,
+        seen_at=event.created_at,
+        label=GATEWAY_DENIAL_TYPE,
+        token_id=str(event.token_id),
+        server=event.server,
+        reason=event.reason,
     )
 
 

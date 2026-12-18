@@ -24,12 +24,14 @@ NO_UPDATE = {
     "incident_evidence",
     "correlation_signals",
     "mcp_tool_changes",
+    "mcp_gateway_events",
 }
 # Tables where only these columns may be updated, whatever the row.
 UPDATE_ONLY = {"agent_tokens": "revoked_at"}
 NO_DELETE = {
     "agent_tokens",
     "mcp_tool_changes",
+    "mcp_gateway_events",
     "alert_deliveries",
     "guard_settings_changes",
     "tenant_guard_settings",

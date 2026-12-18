@@ -224,6 +224,29 @@ class GuardDecisionRecord(Base):
     actor_id: Mapped[str | None] = mapped_column(String(200))
 
 
+class McpGatewayEvent(UuidPrimaryKey, Timestamps, Base):
+    """One call the MCP gateway denied. Codes, names and sizes only: never arguments.
+
+    Allowed calls are not recorded here (they live in metrics and spans, and a guard
+    decision where the guard ran). Append-only: the runtime role cannot update or delete.
+    """
+
+    __tablename__ = "mcp_gateway_events"
+    __table_args__ = (
+        _app_fk(),
+        Index(None, "org_id", "created_at"),
+        {"comment": "Denied gateway calls: reason code, names and sizes. Never content."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    app_id: Mapped[UUID]
+    token_id: Mapped[UUID]
+    server: Mapped[str] = mapped_column(String(100))
+    tool: Mapped[str] = mapped_column(String(128))
+    reason: Mapped[str] = mapped_column(String(40))
+    argument_bytes: Mapped[int | None] = mapped_column(Integer)
+
+
 class TenantGuardSettingsRecord(Timestamps, Base):
     """One organization's guard modes. No row means the defaults."""
 
