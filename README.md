@@ -158,6 +158,22 @@ model built into the image; nothing is downloaded or called at runtime.
 Masking is not a guarantee: [docs/EVALS.md](docs/EVALS.md) has the measured results. Evidence
 is caller-supplied data, never instructions.
 
+### Alerts
+
+`hawkxdr-alerts` sends one alert per incident per destination (and one more per severity
+increase) to a Slack incoming webhook or a signed generic webhook. Destinations are per
+organization; their URLs and keys are stored encrypted and never shown again.
+
+```bash
+echo "$SLACK_WEBHOOK_URL" | hawkxdr-admin alerts-add --org-id <org> --name soc --kind slack --url-stdin
+hawkxdr-admin alerts-list --org-id <org>          # hosts only
+hawkxdr-admin alerts-test --org-id <org> --destination-id <id>
+```
+
+Alerts carry masked evidence only, and replace actors, sessions and sources with keyed
+pseudonyms. Setup, the payload and a receiver that verifies signatures are in
+[docs/ALERTS.md](docs/ALERTS.md).
+
 ## Tracing
 
 The API, relay and workers export OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.

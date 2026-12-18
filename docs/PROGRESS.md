@@ -17,11 +17,12 @@
     SDK `client.guard.check`, `make bench-guard`, one more gate check
   - [x] 2d test Postgres fixture waits for a real login before migrating; Alembic errors
     are shown
-- [ ] 3 Incidents + alerts — gate: 5 failed logins = 1 incident and 1 alert
+- [x] 3 Incidents + alerts — gate: 5 failed logins = 1 incident and 1 alert
   - [x] 3a incidents and correlation (three rules, `incidents.events` topic, admin CLI, one
     more gate check)
   - [x] 3b PII-masked evidence (Presidio in the workers, `incidents-show`, one more gate check)
-  - [ ] 3c Slack and webhook alerts
+  - [x] 3c Slack and generic webhook alerts (`hawkxdr-alerts`, `hawkxdr-admin alerts-*`, signed
+    webhooks, SSRF guard, delivery records, two more gate checks; see `docs/ALERTS.md`)
 - [ ] 4 MCP gateway
 - [ ] 5 AI investigator + evals
 - [ ] 6 Approve/execute/verify/audit
@@ -132,3 +133,29 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - Upgrade the database before the workers: an older schema fails evidence writes.
 - CI changes for 3b have not run on GitHub (not pushed). The build downloads the spaCy
   model from GitHub.
+
+## Open after 3c
+- Alert grouping is not built: five blocked checks with a leaked key still make two incidents
+  and two alerts (`critical_single_match`, `repeated_guard_blocks`). The payload's pseudonymous
+  `subject` lets a receiver group them. See `docs/DECISIONS.md`.
+- A crash after a receiver accepted an alert and before the row says so sends it again with the
+  same delivery ID. Receivers must deduplicate on it.
+- The alerts group reads every message on the stream and acts only on incidents. A dedicated
+  incidents stream would need relay changes (9).
+- Destination changes are a log line, not an audited, hash-chained record, and `alerts-*` has
+  no verified identity (6, 7).
+- Rotating the master key changes every pseudonym, and the server holds one key at a time, so
+  destination secrets need the same re-encrypt step as signing secrets.
+- Slack incoming webhooks cannot be signed. Anyone who learns the URL can post to the channel.
+- Each send resolves the name again, so a name that changes between attempts is checked again,
+  but a receiver behind a private-range name cannot be used even deliberately (turn on the
+  insecure switch for tests only).
+- Metrics are exported only with `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`; Compose has no metrics
+  backend, so the delivery counter is only visible in tests. There is no alert on `dead`
+  deliveries or on dead letters (9).
+- `alert_deliveries` is never pruned (9). `hawkxdr_app` can update it.
+- A destination removed while an alert is retrying leaves a `claimed` row that is never sent
+  or completed.
+- Evidence added by an escalation is not waited for: an escalation waits only if the incident
+  is `pending`.
+- CI changes for 3c have not run on GitHub (not pushed).
