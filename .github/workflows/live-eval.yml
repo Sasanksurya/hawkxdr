@@ -1,0 +1,76 @@
+name: Live investigator eval
+
+# Manual only, on purpose. This workflow must never run on `pull_request` (or `pull_request_target`):
+#   * the live eval calls a real model on a FREE tier with per-minute and per-day limits, so every
+#     push to every pull request would use up the quota and fail at random;
+#   * a repository secret is not given to workflows from forks, and exposing it to code from a pull
+#     request would let that code read it. Only a person with write access can start this run, from
+#     a branch they trust.
+# The numbers it prints are on the project's own synthetic golden set. They are not a benchmark.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Investigator model name on Groq (empty = the platform default)
+        required: false
+        default: ""
+      judge:
+        description: Also score reports with the LLM judge
+        type: boolean
+        default: false
+      judge_model:
+        description: Judge model on Groq (use a different model than the investigator)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-eval
+  cancel-in-progress: false
+
+jobs:
+  live-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Run the live eval
+        # The key is only an environment variable of this step, from a repository secret read by
+        # NAME. It is never an argument and the results files never hold it. Inputs go through
+        # the environment, not into the script text.
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_JUDGE: ${{ inputs.judge }}
+          EVAL_JUDGE_MODEL: ${{ inputs.judge_model }}
+          PYTHONPATH: ..
+        run: |
+          args=(--provider groq --key-env GROQ_API_KEY --out "$RUNNER_TEMP/live.json")
+          if [ -n "$EVAL_MODEL" ]; then args+=(--model "$EVAL_MODEL"); fi
+          if [ "$EVAL_JUDGE" = "true" ]; then
+            args+=(--judge --judge-provider groq)
+            if [ -n "$EVAL_JUDGE_MODEL" ]; then args+=(--judge-model "$EVAL_JUDGE_MODEL"); fi
+          fi
+          uv run python -m evals.investigator run "${args[@]}"
+          cat "$RUNNER_TEMP/live.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare with the committed live baseline, if there is one
+        env:
+          PYTHONPATH: ..
+        run: |
+          baseline=../evals/investigator/baseline-live.json
+          if [ -f "$baseline" ]; then
+            uv run python -m evals.investigator compare "$RUNNER_TEMP/live.json" --baseline "$baseline"
+          else
+            echo "No evals/investigator/baseline-live.json yet: nothing to compare with."
+          fi

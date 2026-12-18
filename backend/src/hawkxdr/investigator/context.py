@@ -43,7 +43,7 @@ _ROW_FIELDS = frozenset(
         "tool",
     }
 )
-_TAG = re.compile(r"^[a-z0-9_.:-]{1,64}$")
+_TAG = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _RULE = re.compile(r"^[a-z0-9_.]{1,100}$")
 
 
@@ -146,8 +146,8 @@ def build_context(facts: Facts, pseudonyms: Pseudonymizer, max_bytes: int) -> Co
         shown.append((item_id, line))
         size += len(line) + 1
     omitted = len(rows) - len(shown)
-    tags = [tag for tag in facts.tags if _TAG.match(tag)]
-    rule = facts.rule_id if _RULE.match(facts.rule_id) else "unknown"
+    tags = [tag for tag in facts.tags if _TAG.fullmatch(tag)]
+    rule = facts.rule_id if _RULE.fullmatch(facts.rule_id) else "unknown"
     header = [
         f"incident_id: {facts.incident_id}",
         f"rule: {rule}",

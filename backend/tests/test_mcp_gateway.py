@@ -959,7 +959,14 @@ async def test_the_server_is_stateless_and_refuses_bad_tokens_alike(world: World
             assert ok.status_code == 200
             assert "mcp-session-id" not in {k.lower() for k in ok.headers}  # no server state
             answers = set()
-            for token in (None, "nope", expired.raw, revoked.raw, good.raw[:-1] + "0", "x" * 500):
+            for token in (
+                None,
+                "nope",
+                expired.raw,
+                revoked.raw,
+                good.raw[:-1] + ("1" if good.raw[-1] == "0" else "0"),
+                "x" * 500,
+            ):
                 extra = {} if token is None else {"Authorization": f"Bearer {token}"}
                 refused = await http.post(url, json=body, headers={**headers, **extra})
                 assert refused.status_code == 401
