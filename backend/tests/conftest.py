@@ -31,6 +31,8 @@ from hawkxdr.api.app import create_app
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import (
+    AlertDelivery,
+    AlertDestination,
     ApiKey,
     CorrelationSignal,
     Event,
@@ -411,6 +413,28 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
         reference = {"org_id": org_id, "rule_id": "seed", "item_type": "event", "label": "t"}
         session.add(
             IncidentItem(incident_id=incident_id, item_id=uuid4(), seen_at=seen_at, **reference)
+        )
+        # Disabled, so no test of alerts sends to it.
+        session.add(
+            AlertDestination(
+                org_id=org_id,
+                name="seed",
+                kind="slack",
+                enabled=False,
+                url_host="hooks.slack.com",
+                url_ciphertext=b"seed",
+                master_key_version=1,
+            )
+        )
+        session.add(
+            AlertDelivery(
+                org_id=org_id,
+                destination_id=uuid4(),
+                incident_id=incident_id,
+                severity="low",
+                kind="opened",
+                next_attempt_at=seen_at,
+            )
         )
         session.add(
             IncidentEvidence(

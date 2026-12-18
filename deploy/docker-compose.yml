@@ -204,6 +204,35 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
+  # Sends incident alerts to Slack and webhooks. It runs its own consumer group, so it
+  # sees every message the workers see and acts only on incidents.
+  alerts:
+    <<: *app-image
+    command: ["hawkxdr-alerts"]
+    extra_hosts:
+      # Lets `make gate` reach its local receiver. Nothing uses it unless a destination does.
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *tracing
+      DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
+      REDIS_URL: redis://redis:6379/0
+      HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
+      HAWKXDR_MASTER_KEY_VERSION: ${HAWKXDR_MASTER_KEY_VERSION:-1}
+      # Off. Only the gate turns it on, for its local receiver, and turns it off again.
+      ALERTS_ALLOW_INSECURE_DESTINATIONS: ${ALERTS_ALLOW_INSECURE_DESTINATIONS:-false}
+      ALERTS_EVIDENCE_WAIT_SECONDS: ${ALERTS_EVIDENCE_WAIT_SECONDS:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck: *heartbeat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   redis-data:

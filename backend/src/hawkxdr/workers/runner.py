@@ -26,6 +26,7 @@ from hawkxdr.event_bus import BusUnavailableError, Delivery, Envelope, EventBus
 from hawkxdr.incidents.engine import Correlator
 from hawkxdr.incidents.evidence import EvidenceBuilder
 from hawkxdr.workers.outage import DatabaseUnavailableError, database_answers, is_outage
+from hawkxdr.workers.outcome import GiveUp, Outcome, Processed, Processor, RetryLater
 from hawkxdr.workers.processing import PermanentError, process
 from hawkxdr.workers.registry import HandlerRegistry
 
@@ -52,15 +53,23 @@ class Worker:
         bus: EventBus,
         sessions: SessionFactory,
         registry: HandlerRegistry,
+        processor: Processor | None = None,
     ) -> None:
-        """Consume from ``bus`` under a name unique to this instance."""
+        """Consume from ``bus`` under a name unique to this instance.
+
+        ``processor`` replaces the event processor, which correlates events and builds
+        evidence; the alerts process uses it so that it loads no masking model.
+        """
         self._settings = settings
         self._bus = bus
         self._sessions = sessions
         self._registry = registry
         self._correlator = Correlator()
-        # Loads the masking model now: a worker that cannot mask must not start.
-        self._evidence = EvidenceBuilder()
+        self._processor: Processor = processor or self._process_event
+        self._evidence: EvidenceBuilder | None = None
+        if processor is None:
+            # Loads the masking model now: a worker that cannot mask must not start.
+            self._evidence = EvidenceBuilder()
         self.name = f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(3)}"
         self._tasks: set[asyncio.Task[None]] = set()
         self._next_reclaim = 0.0
@@ -229,7 +238,7 @@ class Worker:
             await self._dead_letter(delivery, "attempt limit exceeded without an outcome", context)
             return
         try:
-            new = await self._run_handlers(envelope)
+            outcome = await self._run_handlers(envelope, delivery)
         except PermanentError as error:
             await self._dead_letter(delivery, _reason(error), context)
         except Exception as error:
@@ -254,18 +263,37 @@ class Worker:
                 **context,
             )
         else:
-            await self._bus.ack(delivery)
-            self._outage_rounds = 0
-            outcome = "processed" if new else "duplicate"
-            trace.get_current_span().set_attribute("hawkxdr.outcome", outcome)
-            log.info("message_processed", duplicate=not new, **context)
+            await self._conclude(delivery, outcome, context)
 
-    async def _run_handlers(self, envelope: Envelope) -> bool:
-        """Run ``process`` within the handler timeout."""
-        settings = self._settings
-        work = asyncio.create_task(
-            process(self._sessions, self._registry, self._correlator, envelope, self._evidence)
+    async def _conclude(
+        self, delivery: Delivery, outcome: Outcome, context: dict[str, str]
+    ) -> None:
+        match outcome:
+            case GiveUp(reason=reason):
+                await self._dead_letter(delivery, reason, context)
+            case RetryLater(delay_seconds=delay):
+                await self._bus.retry(delivery, delay)
+                self._outage_rounds = 0
+                trace.get_current_span().set_attribute("hawkxdr.outcome", "deferred")
+                log.info("message_deferred", delay_seconds=round(delay, 3), **context)
+            case Processed(new=new):
+                await self._bus.ack(delivery)
+                self._outage_rounds = 0
+                label = "processed" if new else "duplicate"
+                trace.get_current_span().set_attribute("hawkxdr.outcome", label)
+                log.info("message_processed", duplicate=not new, **context)
+
+    async def _process_event(self, envelope: Envelope, _delivery: Delivery) -> Outcome:
+        assert self._evidence is not None  # noqa: S101 - set whenever this is the processor
+        new = await process(
+            self._sessions, self._registry, self._correlator, envelope, self._evidence
         )
+        return Processed(new)
+
+    async def _run_handlers(self, envelope: Envelope, delivery: Delivery) -> Outcome:
+        """Run the processor within the handler timeout."""
+        settings = self._settings
+        work = asyncio.create_task(self._processor(envelope, delivery))
         try:
             done, _ = await asyncio.wait({work}, timeout=settings.worker_handler_timeout_seconds)
             if done:

@@ -20,7 +20,7 @@ from hawkxdr.core.backoff import backoff_delay
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.outbox import unpublished_count
 from hawkxdr.core.settings import RelaySettings, WorkerSettings
-from hawkxdr.event_bus import Envelope, EventBus
+from hawkxdr.event_bus import Envelope, EventBus, create_bus
 from hawkxdr.event_bus.backpressure import BacklogGate
 from hawkxdr.workers import HandlerContext, HandlerRegistry
 from hawkxdr_sdk import HawkXDRClient, HawkXDRError, Signer
@@ -122,6 +122,32 @@ async def test_lost_group_is_recreated(pipeline: Pipeline, bus: EventBus, redis:
     assert await bus.consume("a", 1, 0.01) == []
     await bus.publish([envelope()])
     assert len(await bus.consume("a", 1, 0.01)) == 1
+
+
+async def test_a_second_group_can_start_at_the_end_of_the_stream(
+    pipeline: Pipeline, bus: EventBus
+) -> None:
+    await bus.publish([envelope(), envelope()])
+    settings = pipeline.relay_settings()
+    late = create_bus(settings, group="late", new_messages_only=True)
+    full = create_bus(settings, group="full")
+    try:
+        await late.ensure_group()
+        await full.ensure_group()
+        await bus.publish([envelope()])
+        assert len(await late.consume("a", 10, 0.01)) == 1
+        assert len(await full.consume("a", 10, 0.01)) == 3
+        # An existing group keeps its place.
+        again = create_bus(settings, group="late", new_messages_only=True)
+        try:
+            await again.ensure_group()
+            await bus.publish([envelope()])
+            assert len(await again.consume("a", 10, 0.01)) == 1
+        finally:
+            await again.close()
+    finally:
+        await late.close()
+        await full.close()
 
 
 async def test_backlog_before_any_group_counts_every_message(pipeline: Pipeline) -> None:

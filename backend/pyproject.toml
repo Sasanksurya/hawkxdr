@@ -28,6 +28,7 @@ dependencies = [
 
 [project.scripts]
 hawkxdr-admin = "hawkxdr.tenants.cli:app"
+hawkxdr-alerts = "hawkxdr.alerts.__main__:main"
 hawkxdr-relay = "hawkxdr.event_bus.__main__:main"
 hawkxdr-worker = "hawkxdr.workers.__main__:main"
 

@@ -18,8 +18,18 @@ __all__ = [
 ]
 
 
-def create_bus(settings: EventBusSettings, *, block_seconds: float = 0) -> EventBus:
-    """Build the configured bus. ``block_seconds`` is the longest a read may wait."""
+def create_bus(
+    settings: EventBusSettings,
+    *,
+    block_seconds: float = 0,
+    group: str | None = None,
+    new_messages_only: bool = False,
+) -> EventBus:
+    """Build the configured bus. ``block_seconds`` is the longest a read may wait.
+
+    ``group`` replaces the configured consumer group, for a second kind of consumer.
+    ``new_messages_only`` makes a group that does not exist yet skip the history.
+    """
     client = Redis.from_url(
         str(settings.redis_url),
         socket_timeout=settings.redis_timeout_seconds + block_seconds,
@@ -29,6 +39,7 @@ def create_bus(settings: EventBusSettings, *, block_seconds: float = 0) -> Event
     return RedisStreamBus(
         client,
         stream=settings.event_stream,
-        group=settings.event_consumer_group,
+        group=group or settings.event_consumer_group,
         maxlen=settings.event_stream_maxlen,
+        new_messages_only=new_messages_only,
     )

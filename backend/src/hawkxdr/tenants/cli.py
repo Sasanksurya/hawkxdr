@@ -6,22 +6,29 @@ Tenant commands connect as the runtime role; dead-letter commands use only the b
 import asyncio
 import contextlib
 import json
+import os
 import signal
+import sys
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 import typer
 from pydantic import ValidationError
 
+from hawkxdr.alerts import destinations as alert_destinations
+from hawkxdr.alerts import payload as alert_payload
+from hawkxdr.alerts.sender import Sender
+from hawkxdr.alerts.ssrf import DestinationRefused, Transport
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.partitions import MONTHS_AHEAD
 from hawkxdr.core.db.partitions import ensure_partitions as create_partitions
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import (
+    AlertSendSettings,
     CryptoSettings,
     DatabaseSettings,
     EventBusSettings,
@@ -29,7 +36,7 @@ from hawkxdr.core.settings import (
     MigrationSettings,
 )
 from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
-from hawkxdr.guard.base import Enforcement, FailMode, TenantGuardSettings
+from hawkxdr.guard.base import Enforcement, FailMode, Severity, TenantGuardSettings
 from hawkxdr.incidents import service as incidents
 from hawkxdr.incidents.base import Status
 from hawkxdr.tenants import guard_settings, service, signing
@@ -246,13 +253,163 @@ def incidents_resolve(org_id: OrgId, incident_id: IncidentId, actor: Actor) -> N
     typer.echo(f"resolved: {incident_id}")
 
 
-def _run_bus[T](operation: Callable[[EventBus], Awaitable[T]]) -> T:
-    """Run one operation on the event bus, exiting 1 if it is unavailable."""
+DestinationId = Annotated[UUID, typer.Option("--destination-id", help="Destination ID.")]
+
+
+def _transport() -> Transport:
+    settings = _settings(AlertSendSettings)
+    return Transport(
+        allow_insecure=settings.alerts_allow_insecure_destinations,
+        connect_timeout=settings.alerts_connect_timeout_seconds,
+        total_timeout=settings.alerts_total_timeout_seconds,
+        max_response_bytes=settings.alerts_response_max_bytes,
+    )
+
+
+def _read_url(from_stdin: bool, env_name: str | None) -> str:
+    """Read a secret from stdin or from the environment variable ``env_name``.
+
+    Never from an argument: arguments show in process listings and shell history.
+    """
+    if from_stdin == (env_name is not None):
+        typer.echo("error: give exactly one of --url-stdin and --url-env", err=True)
+        raise typer.Exit(code=2)
+    if env_name is not None:
+        value = os.environ.get(env_name, "")
+        if not value.strip():
+            typer.echo(f"error: environment variable {env_name} is empty or unset", err=True)
+            raise typer.Exit(code=2)
+        return value.strip()
+    if sys.stdin.isatty():
+        return str(typer.prompt("Webhook URL", hide_input=True)).strip()
+    value = sys.stdin.readline().strip()
+    if not value:
+        typer.echo("error: nothing on stdin", err=True)
+        raise typer.Exit(code=2)
+    return value
+
+
+UrlStdin = Annotated[bool, typer.Option("--url-stdin", help="Read the URL from stdin.")]
+UrlEnv = Annotated[
+    str | None,
+    typer.Option("--url-env", help="Name of the environment variable that holds the URL."),
+]
+
+
+@app.command()
+def alerts_add(
+    org_id: OrgId,
+    name: Annotated[str, typer.Option(help="A label, unique in the organization.")],
+    kind: Annotated[str, typer.Option(help="slack or webhook.")],
+    url_stdin: UrlStdin = False,
+    url_env: UrlEnv = None,
+    min_severity: Annotated[
+        Severity | None, typer.Option(help="Only alert at or above this severity.")
+    ] = None,
+) -> None:
+    """Add an alert destination. A webhook gets a signing key, shown once."""
+    if kind not in {"slack", "webhook"}:
+        typer.echo("error: kind must be slack or webhook", err=True)
+        raise typer.Exit(code=2)
+    url = _read_url(url_stdin, url_env)
+    transport = _transport()
+    try:
+        target = transport.check(url, kind)
+    except DestinationRefused as refused:
+        typer.echo(f"error: destination refused: {refused.code}", err=True)
+        raise typer.Exit(code=1) from None
+    box = _secret_box()
+    added = _run(
+        lambda f: alert_destinations.add(
+            f, box, org_id, name=name, kind=kind, target=target, url=url, min_severity=min_severity
+        )
+    )
+    log.info(
+        "alert_destination_added", org_id=str(org_id), destination_id=str(added.destination_id)
+    )
+    typer.echo(f"destination_id: {added.destination_id}")
+    typer.echo(f"host: {target.host}")
+    if added.signing_key is not None:
+        typer.echo(f"signing_key: {added.signing_key}")
+        typer.echo("Store this key now. It cannot be shown again.", err=True)
+
+
+@app.command()
+def alerts_list(org_id: OrgId) -> None:
+    """List destinations, one JSON object per line. Only the host of each URL is shown."""
+    for destination in _run(lambda f: alert_destinations.list_destinations(f, org_id)):
+        typer.echo(json.dumps(destination))
+
+
+@app.command()
+def alerts_disable(org_id: OrgId, destination_id: DestinationId) -> None:
+    """Stop sending alerts to a destination."""
+    _run(lambda f: alert_destinations.set_enabled(f, org_id, destination_id, False))
+    log.info("alert_destination_disabled", org_id=str(org_id), destination_id=str(destination_id))
+    typer.echo(f"disabled: {destination_id}")
+
+
+@app.command()
+def alerts_enable(org_id: OrgId, destination_id: DestinationId) -> None:
+    """Resume sending alerts to a destination."""
+    _run(lambda f: alert_destinations.set_enabled(f, org_id, destination_id, True))
+    log.info("alert_destination_enabled", org_id=str(org_id), destination_id=str(destination_id))
+    typer.echo(f"enabled: {destination_id}")
+
+
+@app.command()
+def alerts_remove(org_id: OrgId, destination_id: DestinationId) -> None:
+    """Delete a destination and its secrets. What was sent to it stays on record."""
+    _run(lambda f: alert_destinations.remove(f, org_id, destination_id))
+    log.info("alert_destination_removed", org_id=str(org_id), destination_id=str(destination_id))
+    typer.echo(f"removed: {destination_id}")
+
+
+@app.command()
+def alerts_test(org_id: OrgId, destination_id: DestinationId) -> None:
+    """Send a labelled test message to a destination. Prints the status code only."""
+    box = _secret_box()
+    transport = _transport()
+
+    async def run(factory: SessionFactory) -> tuple[str, str]:
+        row = await alert_destinations.load(factory, org_id, destination_id)
+        try:
+            secrets = alert_destinations.decrypt(box, row)
+        except alert_destinations.DestinationSecretError:
+            raise service.TenantError("stored secrets cannot be decrypted") from None
+        delivery_id = uuid4()
+        if row.kind == "slack":
+            body = {"text": "HawkXDR test alert"}
+        else:
+            body = alert_payload.probe_body(delivery_id=delivery_id, sent_at=datetime.now(UTC))
+        attempt = await Sender(transport).send(
+            destination_id=row.id,
+            destination_kind=row.kind,
+            incident_kind="test",
+            url=secrets.url,
+            signing_key=secrets.signing_key,
+            delivery_id=delivery_id,
+            body=alert_payload.encode(body),
+            attempt=1,
+        )
+        return attempt.result, f"status_code: {attempt.status_code}, error: {attempt.error}"
+
+    result, detail = _run(run)
+    typer.echo(f"{result}; {detail}")
+    if result != "sent":
+        raise typer.Exit(code=1)
+
+
+def _run_bus[T](operation: Callable[[EventBus], Awaitable[T]], group: str | None = None) -> T:
+    """Run one operation on the event bus, exiting 1 if it is unavailable.
+
+    ``group`` names the consumer group acting, if not the workers.
+    """
     settings = _settings(EventBusSettings)
     configure_logging(settings.log_level)
 
     async def execute() -> T:
-        bus = create_bus(settings)
+        bus = create_bus(settings, group=group)
         try:
             return await operation(bus)
         finally:
@@ -283,9 +440,13 @@ def dlq_list(limit: Annotated[int, typer.Option(min=1, max=10_000)] = 100) -> No
 @app.command()
 def dlq_replay(
     dead_letter_id: Annotated[str, typer.Argument(help="ID shown by dlq-list.")],
+    group: Annotated[
+        str | None,
+        typer.Option(help="Consumer group to deliver it to. Use the alerts group for alerts."),
+    ] = None,
 ) -> None:
-    """Deliver one dead letter to the workers again."""
-    if not _run_bus(lambda bus: bus.replay_dead_letter(dead_letter_id)):
+    """Deliver one dead letter to the workers (or the group named) again."""
+    if not _run_bus(lambda bus: bus.replay_dead_letter(dead_letter_id), group):
         typer.echo("error: dead letter not found", err=True)
         raise typer.Exit(code=1)
     typer.echo(f"replayed: {dead_letter_id}")

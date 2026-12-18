@@ -9,13 +9,17 @@ are never printed.
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -32,6 +36,9 @@ PATH = "/v1/events"
 GUARD_PATH = "/v1/guard/check"
 WORKERS = 2
 WAIT_SECONDS = 45.0
+# How long a second, wrong alert has to arrive before "exactly one" is believed.
+ALERT_SETTLE_SECONDS = 4.0
+INSECURE = "ALERTS_ALLOW_INSECURE_DESTINATIONS"
 
 
 class Failed(Exception):
@@ -85,6 +92,57 @@ async def eventually(read: Callable[[], Awaitable[bool]], what: str) -> None:
         await asyncio.sleep(0.5)
 
 
+class FakeReceiver:
+    """A local HTTP server that records every alert it is sent, in a thread.
+
+    It listens on all interfaces because the alerts container reaches the host through
+    Docker's gateway address. It lives only as long as the gate.
+    """
+
+    def __init__(self) -> None:
+        """Start listening on a free port."""
+        self.requests: list[tuple[dict[str, str], bytes]] = []
+        received = self.requests
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", 0))
+                received.append(
+                    ({k.lower(): v for k, v in self.headers.items()}, self.rfile.read(length))
+                )
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return None
+
+        self._server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)  # noqa: S104
+        self.port: int = self._server.server_address[1]
+        self.path = f"/gate-{uuid4().hex}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        """The address the alerts container uses."""
+        return f"http://host.docker.internal:{self.port}{self.path}"
+
+    def close(self) -> None:
+        """Stop listening."""
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def signature_is_valid(key: str, header: str, body: bytes) -> bool:
+    """Check ``t=...,v1=...`` over ``<t>.<body>`` as a receiver would."""
+    fields = dict(part.split("=", 1) for part in header.split(",") if "=" in part)
+    expected = hmac.new(
+        key.encode(), f"{fields.get('t', '')}.".encode() + body, hashlib.sha256
+    ).hexdigest()
+    fresh = abs(time.time() - int(fields.get("t", "0"))) < 300
+    return fresh and hmac.compare_digest(expected, fields.get("v1", ""))
+
+
 class Recorder(httpx.AsyncHTTPTransport):
     """Remember the last response, for headers the SDK does not return."""
 
@@ -113,6 +171,10 @@ class Gate:
     event: Event | None = None
     trace_id: str = ""
     decision_id: str = ""
+    receiver: FakeReceiver | None = None
+    signing_key: str = ""
+    account: str = ""
+    source: str = "203.0.113.7"
 
     def tenant(self, name: str) -> Tenant:
         """Return a tenant made by the setup check."""
@@ -271,17 +333,86 @@ class Gate:
         answer: dict[str, Any] = response.json()
         return answer
 
+    async def alert_destination(self) -> None:
+        """Start a local receiver, let the alerts process reach it, and add it for A.
+
+        The alerts process runs with the insecure-destination switch on only for the
+        length of the gate; `restore_alerts` turns it off again.
+        """
+        a = self.tenant("A")
+        self.receiver = FakeReceiver()
+        os.environ[INSECURE] = "true"
+        await compose("up", "-d", "--force-recreate", "--wait", "alerts")
+        os.environ.pop(INSECURE, None)
+        output = await compose(
+            "exec", "-T", "-e", f"{INSECURE}=true", "-e", f"GATE_ALERT_URL={self.receiver.url}",
+            "api", "hawkxdr-admin", "alerts-add", "--org-id", str(a.org_id),
+            "--name", "gate", "--kind", "webhook", "--url-env", "GATE_ALERT_URL",
+        )  # fmt: skip
+        fields = dict(line.split(": ", 1) for line in output.splitlines() if ": " in line)
+        require("signing_key" in fields, "no signing key was issued")
+        self.signing_key = fields["signing_key"]
+        listing = await compose(
+            "exec", "-T", "api", "hawkxdr-admin", "alerts-list", "--org-id", str(a.org_id)
+        )
+        require(self.receiver.path not in listing, "the destination list shows the URL path")
+        require(self.signing_key not in listing, "the destination list shows the key")
+
+    async def restore_alerts(self) -> None:
+        """Turn the insecure-destination switch off again and stop the receiver."""
+        os.environ.pop(INSECURE, None)
+        if self.receiver is not None:
+            self.receiver.close()
+        await compose("up", "-d", "--force-recreate", "--wait", "alerts")
+
+    async def alert(self) -> None:
+        """Check that the failed logins made exactly one alert, signed, with the actor masked."""
+        a = self.tenant("A")
+        receiver = self.receiver
+        require(receiver is not None, "the alert destination was not set up")
+        assert receiver is not None  # noqa: S101 - for the type checker
+
+        async def arrived() -> bool:
+            return len(receiver.requests) >= 1
+
+        await eventually(arrived, "the alert")
+        await asyncio.sleep(ALERT_SETTLE_SECONDS)
+        require(len(receiver.requests) == 1, f"{len(receiver.requests)} alerts, not exactly 1")
+        headers, body = receiver.requests[0]
+        require(
+            signature_is_valid(self.signing_key, headers.get("x-hawkxdr-signature", ""), body),
+            "the signature is not valid",
+        )
+        text = body.decode()
+        require(self.account not in text, "the raw actor ID is in the alert")
+        require(self.source not in text, "the raw source address is in the alert")
+        require(FAKE_EMAIL not in text, "the email is in the alert")
+        payload = json.loads(body)
+        require(payload["schema_version"] == 1, "unexpected schema version")
+        require(payload["incident"]["rule_id"] == "brute_force_login", "wrong rule in the alert")
+        require(
+            payload["incident"]["subject"].startswith("actor_"), "the subject is not a pseudonym"
+        )
+        require(
+            payload["delivery_id"] == headers.get("x-hawkxdr-delivery-id"), "delivery IDs differ"
+        )
+        sent = "SELECT count(*) FROM alert_deliveries WHERE status = 'sent'"
+        require(await count(a.org_id, sent) == 1, "not exactly one delivery record")
+        other = await count(self.tenant("B").org_id, sent)
+        require(other == 0, "tenant B has an alert from A's logins")
+
     async def brute_force(self) -> None:
         """Five failed logins sent with the SDK make exactly one incident."""
         a = self.tenant("A")
         account = f"gate-victim-{uuid4().hex[:12]}"
+        self.account = account
         events: list[Event] = [
             {
                 "event_id": uuid4().hex,
                 "type": "auth.login_failed",
                 "occurred_at": datetime.now(UTC).isoformat(),
                 "actor": {"type": "user", "id": account},
-                "source": "203.0.113.7",
+                "source": self.source,
                 "attributes": {"reason": f"wrong password for {FAKE_EMAIL}"},
             }
             for _ in range(5)
@@ -453,8 +584,10 @@ async def main() -> int:
         ("expired timestamp: 401", gate.expired),
         ("tenant A cannot read tenant B", gate.isolated),
         ("duplicate event_id: stored once", gate.duplicate),
+        ("alerts: local receiver and destination ready", gate.alert_destination),
         ("5 failed logins: exactly one incident", gate.brute_force),
         ("incident evidence is masked", gate.evidence),
+        ("5 failed logins: exactly one signed alert, actor masked", gate.alert),
         ("guard: normal input allowed", gate.guard_allows),
         ("guard: oversized content blocked by rule", gate.guard_blocks),
         ("guard: prompt injection blocked by rule", gate.guard_blocks_injection),
@@ -473,6 +606,11 @@ async def main() -> int:
             results.append((name, detail))
         else:
             results.append((name, ""))
+
+    try:
+        await gate.restore_alerts()
+    except Exception as error:
+        results.append(("alerts restored to secure defaults", type(error).__name__))
 
     width = max(len(name) for name, _ in results)
     print(f"\n{'CHECK':<{width}}  RESULT")
