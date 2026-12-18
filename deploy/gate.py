@@ -567,8 +567,17 @@ class Gate:
         kept = f"{rows} AND e.untrusted_fields::text LIKE '%{FAKE_EMAIL}%'"
         require(await count(a.org_id, kept) == 0, "the address is in the evidence")
 
+    async def warm_guard(self) -> None:
+        """Send throw-away checks so OPA is warm before the real ones; answers are ignored."""
+        for _ in range(3):
+            try:
+                await self.guard(self.tenant("A"), "warm-up")
+            except Exception:  # noqa: BLE001, S110 - throw-away: only the real checks count
+                pass
+
     async def guard_allows(self) -> None:
         """Allow a normal input, by policy."""
+        await self.warm_guard()
         answer = await self.guard(self.tenant("A"), "What is the weather?")
         require(answer["action"] == "allow", f"answered {answer['action']}")
         require(not answer["engine_error"], "the engine did not answer")
