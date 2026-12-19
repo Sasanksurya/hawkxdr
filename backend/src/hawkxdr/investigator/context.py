@@ -8,6 +8,7 @@ dropped even though they are masked, because the investigator has no use for the
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -20,6 +21,7 @@ from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import IncidentEvidence, IncidentItem, IncidentRecord
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.incidents.evidence import IDENTITY_ATTRIBUTES
+from hawkxdr.investigator.schema import Action
 from hawkxdr.tenants.service import TenantError
 
 BEGIN = "<untrusted_evidence>"
@@ -131,14 +133,20 @@ def _encode(value: object) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
-def build_context(facts: Facts, pseudonyms: Pseudonymizer, max_bytes: int) -> Context:
-    """Return the model's input, at most about ``max_bytes`` long."""
+def build_context(
+    facts: Facts, pseudonyms: Pseudonymizer, max_bytes: int, *, available: Sequence[Action]
+) -> Context:
+    """Return the model's input, at most about ``max_bytes`` long.
+
+    ``available`` is computed by code (``actions.available``). The header line is built from the
+    closed ``Action`` list in its fixed order, so nothing from the evidence can reach it.
+    """
     subject = pseudonyms.subject(facts.org_id, facts.correlation_key)
     rows = [(item_id, kind, _allowed(fields)) for item_id, kind, fields in facts.evidence]
     shown: list[tuple[UUID, str]] = []
     size = 0
-    # The header is counted too, with room for the ids line.
-    budget = max_bytes - 1024
+    # The header is counted too, with room for the ids and available-actions lines.
+    budget = max_bytes - 1280
     for item_id, kind, fields in rows:
         line = _encode({"item_id": str(item_id), "item_type": kind, "fields": fields})
         if size + len(line) + 1 > budget:
@@ -146,6 +154,7 @@ def build_context(facts: Facts, pseudonyms: Pseudonymizer, max_bytes: int) -> Co
         shown.append((item_id, line))
         size += len(line) + 1
     omitted = len(rows) - len(shown)
+    offered = ",".join(action.value for action in Action if action in set(available))
     tags = [tag for tag in facts.tags if _TAG.fullmatch(tag)]
     rule = facts.rule_id if _RULE.fullmatch(facts.rule_id) else "unknown"
     header = [
@@ -161,6 +170,7 @@ def build_context(facts: Facts, pseudonyms: Pseudonymizer, max_bytes: int) -> Co
         f"evidence_rows_shown: {len(shown)}",
         f"evidence_rows_omitted: {omitted}",
         f"evidence_item_ids: {','.join(str(item_id) for item_id, _ in shown)}",
+        f"available_actions: {offered}",
         NOTICE,
         BEGIN,
         *(line for _, line in shown),

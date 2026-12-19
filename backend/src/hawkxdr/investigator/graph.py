@@ -123,7 +123,10 @@ def build(deps: Dependencies) -> CompiledStateGraph[State, None, State, State]:
         facts = state["facts"]
         if facts.evidence_status != "ready" or not facts.evidence:
             return {"facts": facts, "failure": "evidence_unavailable"}
-        context = build_context(facts, deps.pseudonyms, deps.max_context_bytes)
+        # Same rules as choose_action below, asked before the model answers, in the tenant's
+        # own session. Names only.
+        available = await actions.available(deps.factory, facts)
+        context = build_context(facts, deps.pseudonyms, deps.max_context_bytes, available=available)
         return {"facts": facts, "context": context}
 
     async def analyze(state: State) -> State:
@@ -189,7 +192,7 @@ def build(deps: Dependencies) -> CompiledStateGraph[State, None, State, State]:
                     model=proposed,
                 )
             }
-        if proposed in actions.QUIET and facts.severity in actions.SERIOUS:
+        if not actions.severity_allows(facts, proposed):
             return {
                 "outcome": _escalate(
                     "downgraded_severity", persist=True, state=state, report=report, model=proposed

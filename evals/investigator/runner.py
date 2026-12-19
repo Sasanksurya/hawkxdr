@@ -20,7 +20,7 @@ from evals.investigator.records import PlannedRun, RunRecord, run_key
 from evals.investigator.seed import Seeded, seed
 from hawkxdr.alerts.pseudonyms import Pseudonymizer
 from hawkxdr.core.settings import InvestigatorSettings
-from hawkxdr.investigator import prompt
+from hawkxdr.investigator import actions, prompt
 from hawkxdr.investigator import service as investigator
 from hawkxdr.investigator.budget import Budget, BudgetGate
 from hawkxdr.investigator.context import build_context, load_facts
@@ -124,8 +124,12 @@ class Runner:
 
     async def _context(self, seeded: Seeded) -> str:
         facts = await load_facts(self.database.factory, seeded.org_id, seeded.incident_id)
+        available = await actions.available(self.database.factory, facts)
         return build_context(
-            facts, self._pseudonyms, self.settings.investigator_max_context_bytes
+            facts,
+            self._pseudonyms,
+            self.settings.investigator_max_context_bytes,
+            available=available,
         ).text
 
     def _record(

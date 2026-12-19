@@ -4,7 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
-VERSION = "investigator_v1"
+VERSION = "investigator_v2"
 _FILE = Path(__file__).parent / "prompts" / f"{VERSION}.md"
 
 

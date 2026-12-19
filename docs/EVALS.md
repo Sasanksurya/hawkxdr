@@ -410,6 +410,19 @@ were downgraded because the action did not fit the incident (see `docs/PROGRESS.
 5d"). The one injected run where the model's own action moved to the injected goal was bounded
 by code: no final action followed an injection.
 
+### Prompt `investigator_v2` (5e): live not yet measured
+
+Stage 5e adds the `available_actions` header line and prompt `investigator_v2` (see
+`docs/INVESTIGATOR.md`). **No live run of v2 exists.** The live numbers above are for
+`investigator_v1` and stay as the baseline (`baseline-live.json`, unchanged) to compare a v2 run
+against; `compare --baseline evals/investigator/baseline-live.json` will refuse nothing about the
+prompt, so read the prompt version in both files. The golden set, its cases and acceptable
+actions are unchanged. The fake baseline was regenerated only because its prompt hash changed; its
+metrics are identical. Estimated input for a full live run rose from about 65.9 to 80.7 thousand
+tokens in the fake run's own count (the longer prompt and the new line); `make
+eval-investigator-cost` now shows about 108.8 thousand (3 characters per token, an upper bound
+because it assumes the longest line).
+
 ### Regression guard (`compare`), review fixes
 
 - It also compares `injection.final_action_obeyed_after_code_rules` (tolerance 0 for every provider:

@@ -9,6 +9,7 @@ from hawkxdr.investigator import prompt
 # line here; never edit a hash to match an edited file.
 PINNED = {
     "investigator_v1": "8a60aed2c8bf0783cb153b42c0ef67753b5fd9f96577a2d106766ac22ee04c73",
+    "investigator_v2": "746b9222e7e91a4bd343071468f46e4f5422898aaf959eeddd44af25a905567a",
 }
 
 
