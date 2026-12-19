@@ -26,6 +26,7 @@ from hawkxdr.alerts.sender import Sender
 from hawkxdr.alerts.ssrf import DestinationRefused, Transport
 from hawkxdr.approvals import operators
 from hawkxdr.approvals.tokens import TokenHasher
+from hawkxdr.audit import cli as audit_cli
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.partitions import MONTHS_AHEAD
@@ -70,6 +71,10 @@ app = typer.Typer(
 OrgId = Annotated[UUID, typer.Option("--org-id", help="Organization ID.")]
 AppId = Annotated[UUID, typer.Option("--app-id", help="Application ID.")]
 KeyId = Annotated[UUID, typer.Option("--key-id", help="API key ID.")]
+Actor = Annotated[
+    str,
+    typer.Option("--actor", help="Who is making the change (self-declared, never verified)."),
+]
 SecretId = Annotated[str, typer.Option("--key-id", help="Signing key ID (hsk_...).")]
 
 # A failed maintenance run is retried this soon instead of after the full interval.
@@ -148,9 +153,9 @@ def issue_api_key(
 
 
 @app.command()
-def revoke_api_key(org_id: OrgId, key_id: KeyId) -> None:
-    """Revoke an API key immediately."""
-    _run(lambda f: service.revoke_api_key(f, org_id, key_id))
+def revoke_api_key(org_id: OrgId, key_id: KeyId, actor: Actor) -> None:
+    """Revoke an API key immediately. The actor is recorded as self-declared."""
+    _run(lambda f: service.revoke_api_key(f, org_id, key_id, actor))
     typer.echo(f"revoked: {key_id}")
 
 
@@ -237,7 +242,6 @@ def guard_settings_set(
 
 
 IncidentId = Annotated[UUID, typer.Option("--incident-id", help="Incident ID.")]
-Actor = Annotated[str, typer.Option("--actor", help="Who is making the change.")]
 
 
 @app.command()
@@ -589,6 +593,11 @@ def ensure_partitions(
         typer.echo(f"partitions ensured: current month + {months_ahead}")
     else:
         asyncio.run(_maintain(url, months_ahead, interval_seconds))
+
+
+# Stage 6c: the audit commands read only AuditSettings (no master key, no DATABASE_URL).
+app.command()(audit_cli.audit_verify)
+app.command()(audit_cli.audit_anchor)
 
 
 ServerId = Annotated[UUID, typer.Option("--server-id", help="MCP server ID.")]

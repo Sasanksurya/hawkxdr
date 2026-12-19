@@ -262,7 +262,12 @@ async def test_revoked_and_expired_api_keys_are_401(
     assert await send(client, signer, encode()) == UNAUTHORIZED
 
     async with tenant_session(factory, tenant.org_id) as session:
-        await session.execute(text("UPDATE api_keys SET expires_at = NULL, revoked_at = now()"))
+        await session.execute(
+            text(
+                "UPDATE api_keys SET expires_at = NULL, revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)'"
+            )
+        )
     assert await send(client, signer, encode()) == UNAUTHORIZED
 
 

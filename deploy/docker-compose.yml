@@ -34,6 +34,7 @@ services:
       HAWKXDR_OWNER_PASSWORD: ${HAWKXDR_OWNER_PASSWORD:?set HAWKXDR_OWNER_PASSWORD}
       HAWKXDR_APP_PASSWORD: ${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}
       HAWKXDR_RELAY_PASSWORD: ${HAWKXDR_RELAY_PASSWORD:?set HAWKXDR_RELAY_PASSWORD}
+      HAWKXDR_AUDIT_PASSWORD: ${HAWKXDR_AUDIT_PASSWORD:?set HAWKXDR_AUDIT_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
@@ -121,6 +122,25 @@ services:
     command: ["hawkxdr-admin", "ensure-partitions", "--interval-seconds", "86400"]
     environment:
       MIGRATION_DATABASE_URL: postgresql+asyncpg://hawkxdr_owner:${HAWKXDR_OWNER_PASSWORD:?set HAWKXDR_OWNER_PASSWORD}@postgres:5432/hawkxdr
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Stage 6c: writes the chain heads to the log, outside the database. It is the only service
+  # given AUDIT_DATABASE_URL and AUDIT_ANCHOR_KEY, and it gets neither the master key nor
+  # DATABASE_URL: `make gate` checks that no other service sees the two variables.
+  audit:
+    <<: *app-image
+    command: ["hawkxdr-admin", "audit-anchor", "--interval-seconds", "${AUDIT_ANCHOR_INTERVAL_SECONDS:-300}"]
+    environment:
+      AUDIT_DATABASE_URL: postgresql+asyncpg://hawkxdr_audit:${HAWKXDR_AUDIT_PASSWORD:?set HAWKXDR_AUDIT_PASSWORD}@postgres:5432/hawkxdr
+      AUDIT_ANCHOR_KEY: ${AUDIT_ANCHOR_KEY:?set AUDIT_ANCHOR_KEY}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     healthcheck:
       disable: true

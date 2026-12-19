@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from evals.investigator.schema import Case
+from hawkxdr.core import actors
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import (
     AgentToken,
@@ -65,6 +66,7 @@ async def _tokens(
                     tools=["a__b"],
                     expires_at=datetime.now(UTC) + timedelta(hours=1),
                     revoked_at=datetime.now(UTC) if state == "revoked" else None,
+                    revoked_by=actors.cli_actor(ACTOR) if state == "revoked" else None,
                     created_by=ACTOR,
                 )
             )

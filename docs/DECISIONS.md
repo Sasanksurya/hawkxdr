@@ -465,3 +465,60 @@
 | **Not built:** undo or rollback, a sweeper for unverified executions, a separate executor database role, the two-person rule beyond the setting | Build them | Out of the stage; listed as open. |
 | **Gate: five checks (36 to 41):** the real API refuses the disabled key and a replay is the same; the real gateway refuses a revoked token and a blocked tool; the real guard blocks after the verify wait; viewer, other tenant and a changed target are refused without a burn; a forced `verify_failed` reaches the receiver signed, without secrets. Guard settings and the API's alert switch are restored in a `finally` | Fewer; unit-level only | They are the stage's rules, at the real enforcement points. |
 
+
+## Stage 6c: audit chain, verify, anchors, who revoked
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **The chain is its own table `audit_chain`, not columns on `approval_records`.** Primary key `(org_id, seq)`, unique `record_id`, composite foreign key to the record. `SELECT, INSERT` for the runtime role | `seq`, `prev_hash`, `link_hash` columns on `approval_records` | `approval_records` has no `UPDATE` grant (6a), so columns could not be back-filled and the table's rule would have to be loosened. The 6a decision already said 6c would add its own table. |
+| **A plain SHA-256 chain with domain separation, length-prefixed fields and a per-organization genesis**; `link_hash` covers `org_id`, `seq`, `prev_hash`, `record_id` and the record's own `content_hash` | HMAC under a key; Merkle tree; signatures | Anyone, including an outside auditor, can verify it without a secret. A keyed chain would only move the problem: the process that writes it holds the key, so a compromised writer could forge it. Position, previous link and record are all covered, so edit, delete and reorder each change a hash. |
+| **`seq` is computed under the lock (`last + 1`), not an identity column** | An identity or sequence | A sequence leaves holes after a rollback. The chain must be gapless so a hole means deletion. The primary key is the backstop. |
+| **One per-organization `pg_advisory_xact_lock(hashtextextended('hawkxdr.audit:<org>', 0))`, taken in `records.append` after the record row is flushed; held to the end of the transaction. Lock order: incident, approval, then chain last** | A lock row in a head table (needs `UPDATE`); `SERIALIZABLE`; a table lock | The head-table row would give the runtime role an `UPDATE` grant on the chain. An advisory lock needs nothing. It is taken last, so nothing waits for another lock while holding it; a test runs executes, approvals and denials together. Cost, stated: one organization's executes are serialized at the record (other organizations are not). A hash collision between two organizations only costs a wait. |
+| **A deferred constraint trigger refuses to commit a record with no link** | Rely on the code | A rolling deploy with an old image, or a new writer that forgets, now fails loudly instead of leaving a hole that `audit-verify` finds later. The runtime role does not own the table, so it cannot switch the trigger off (tested). |
+| **Existing rows chained once, by the migration, per organization in ascending `approval_records.seq`** (insertion order), with the table locked, in Python with a copy of the hash functions | A SQL-only back-fill; order by `created_at`; chain lazily on first append | `seq` is unique and total, so the order is fixed. `created_at` is the transaction start and ties and reorders. Lazy chaining would leave old records unchained for an unknown time. The copy is pinned to the runtime functions by a test, and a test rebuilds a chain from scratch and compares it byte for byte. The migration reads every organization by not forcing row-level security on that one table for its own transaction, and forces it again before it ends. |
+| **Only `approval_records` is chained.** `approvals` (changes state), `executions`, `investigations` (covered through the `executed` and `approved` records and the investigation hash) and every table that 6d will prune are not | Chain every audit-like table | The user's rule: never chain tables that will be pruned. Everything that matters about an approval and an execution is in a record. |
+| **A new read-only database role `hawkxdr_audit`**, `SELECT` on `audit_chain`, `approval_records`, `approvals` and `executions`, with a `SELECT`-only policy for it that sees every organization. Created in `init-roles.sh` (`make roles` for old volumes) | Reuse `hawkxdr_app`; give the owner a bypass | Under forced row-level security the runtime role cannot list organizations. The thing that checks the runtime role's output should not be the runtime role. A separate role also lets `AUDIT_DATABASE_URL` be withheld from every other service. A policy for one named role on four tables is narrower than `BYPASSRLS`. Cost: one more password to set before `make up`. |
+| **`audit-verify` reports the first broken `seq` and a closed kind, and keeps going** (resynchronizing on each link's own values), at most 25 findings | Stop at the first break; print the rows | One break should not hide a second. A report never holds record text or names (a test searches for a canary). |
+| **Kinds: `gap`, `reorder`, `broken_link`, `link_mismatch`, `changed_record`, `orphan_link`, `unchained_record`, anchor kinds** | A single "broken" | "Reorder" is a `prev_hash` that is found elsewhere in the chain; `link_mismatch` is a link that disagrees with its own row (the record or the stored hash was edited together); `changed_record` is a row that disagrees with its stored hash. They point at different attacks. |
+| **Reconciliation: every `approvals` row needs an `approved` record, a consumed approval a `consumed` record, every execution an `executed` record** | Only the chain | It is the one thing that finds an approval or execution inserted around the writer, which a compromised API role can do today (the 6a residual). It cannot find a forged pair. The test `a fake record that follows the protocol is not detected` writes the limit down. |
+| **Anchors: one structured log line per organization head, with `mac` = HMAC-SHA256 under its own `AUDIT_ANCHOR_KEY`;** the `audit` Compose service writes them every `AUDIT_ANCHOR_INTERVAL_SECONDS` (300); `audit-verify --anchors FILE|-` checks them | Write a file in the container; send to a webhook; no MAC | The user asked for a log line at least, and a log is the thing deployments already ship out. A MAC makes a forged or edited line a failure instead of a believed anchor. Where it is shipped, and whether the destination is tamper-proof, is not something code can promise: the doc says so. |
+| **`AUDIT_ANCHOR_KEY` is not derived from the master key. `audit-anchor` and `audit-verify` never get the master key** (`AuditSettings` has no field for it; a test reads the audit sources; a gate check reads the services' environments) | HKDF from the master key (as operator and approval tokens do) | A leak of the audit service must not expose the key that decrypts signing secrets and keys every token hash. And the services that hold the master key must not be able to forge an anchor: if it were derived, a compromised API could write anchors for a rewritten chain. Two keys also rotate independently. |
+| **`AUDIT_DATABASE_URL` and `AUDIT_ANCHOR_KEY` go only to the `audit` Compose service;** the gate asserts that the API, relay, worker, alerts, investigator and gateway have neither, and that `audit` has neither the master key nor `DATABASE_URL` | Pass every variable to every service | Least privilege, shown by a check and not only by the file. |
+| **The anchor service writes anchors only; it does not run `audit-verify` on a timer** | Verify every interval and log failures | A scheduled verify is a monitoring job with an alerting contract (what raises the alarm), which belongs with metrics and alerts (9). The command's exit code is built for it. Listed as not built. |
+| **`revoked_by` on `agent_tokens`, `api_keys` and `operator_tokens`**, set in the same `UPDATE` as `revoked_at`; a `CHECK` allows only `operator:<name> (<uuid>)`, `cli:<actor> (self-declared)` and `unknown (before stage 6c)`, and requires both columns or neither | Free text; one column pair per table | A closed set makes "verified" a property the database can check: the verified form is built only from an authenticated operator, in code (`actors.operator_actor`). The CLI form says it is self-declared in its own text, so no report can call it verified. |
+| **No `system:<reason>` form.** Every path that sets `revoked_at` was searched (`.values(revoked_at=...)` in the source, the SQL in migrations, tests and the gate): five paths, all started by a person, the executor or the admin CLI. Expiry sets nothing; no sweeper, rotation or tenant removal revokes. A test fails if a new path sets `revoked_at` without `revoked_by` | Add `system:` anyway | The user's rule: add it only if an automatic path exists. None does, so a form nothing writes would only be a place for a mistake to hide. The next automatic path must add the form to the `CHECK` and to `actors.py`. |
+| **`revoke-api-key` now requires `--actor`;** `agent_tokens.revoke_in` and `service.revoke_api_key_in` take the formatted revoker and refuse any other text | An optional actor; format inside the function | A revocation with no stated actor is the gap being closed. Callers format, so the executor can only pass a verified form. A test refuses free text, `system:...` and the legacy value. |
+| **Old revocations get `unknown (before stage 6c)`**, not a guess | Leave NULL; copy `created_by` | `created_by` is who issued the token, not who revoked it. Writing it would be a false claim. The `CHECK` needs a value for every revoked row. |
+| **Signing-secret revocation stays open** | Add it now | The user's rule. Listed in `docs/AUDIT.md` and `PROGRESS.md`. |
+| **Item 3: no separate investigator database role in 6c. Kept open.** See the evaluation below | Build it | It does not close the hole alone (below), and it is large. |
+
+### Evaluation: a separate role that alone can insert investigations (item 3)
+
+**Roles today.** `hawkxdr_owner` (migrations, `ensure-partitions`), `hawkxdr_app` (**everything**:
+the API with intake, guard, operator API and executor; the event workers; alerts; the
+investigator; the MCP gateway; `hawkxdr-admin`), `hawkxdr_relay` (outbox only). 6c adds
+`hawkxdr_audit` (read-only).
+
+**What the change would be.** A `hawkxdr_investigator` role with `INSERT` on `investigations`,
+the claim and usage tables, `SELECT` on what the action-fit check reads (incidents, evidence,
+agent tokens, tools, API keys, guard settings, organizations, applications); `hawkxdr_app` loses
+`INSERT` on `investigations` (keeps `SELECT`). New: the role in `init-roles.sh`, a password, a
+`INVESTIGATOR_DATABASE_URL` for the investigator service and the `investigate` admin command,
+Compose wiring, migrations, and every test and gate seed that inserts an investigation as the
+runtime role (many, and the gate's seeding script). It is a few days of careful work, not a
+detail.
+
+**What it buys.** A compromised API process could no longer insert an investigation row.
+
+**Why it is not worth doing alone.** The same API role keeps `INSERT` on `approvals`,
+`executions` and `approval_records`, and `UPDATE` on `approvals.state`. It can write an approval
+whose token hash it chose, with no forged investigation at all, then present that token and an
+operator token. Closing one table closes nothing until the operator API and the executor run in
+their own process with their own role, and the intake and guard path loses those grants. That
+split (an `approver` role for the operator API and executor) is the real fix and is its own
+stage. What 6c does about it: **reconciliation** now finds an approval or an execution inserted
+around the record writer, after the fact.
+
+**Open item, not built:** a role split (investigator, and an approver/executor role) with grants
+that leave the intake path unable to write approvals. Planned with the pruning role in 6d or in
+scale and reliability (9).

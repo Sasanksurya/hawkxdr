@@ -3,8 +3,8 @@
 AI investigates, policy blocks, **a human approves**, the system acts and proves it worked. This
 stage builds the human step: verified operators, and an approval that issues a single-use token
 bound to one investigation, one action and one target. **Nothing here executes anything.** The
-executor and the verify step are 6b; the hash-chained audit log is 6c. 6a is built so they plug
-in without changing it (see "What 6b and 6c rely on").
+executor and the verify step are 6b; the hash-chained audit log is 6c and is written (see
+`docs/AUDIT.md`). 6a is built so they plug in without changing it (see "What 6b and 6c rely on").
 
 ## Operators
 
@@ -252,7 +252,7 @@ never send an alert. Only `POST execute` by an approver resumes an unfinished ve
 
 `approval_records` gains `executed`, `verify_passed`, `verify_failed`, `alert_sent`, `alert_failed`
 (`schema_version` 2 for these; they carry `execution_id`, `outcome` and `detail` in the hash). All
-go through `records.append`, so 6c's chain still changes one function. `executed` and the verify
+go through `records.append`, where 6c chains them. `executed` and the verify
 and alert records name the verified operator or the closed outcome, never free text.
 
 ## Records
@@ -261,7 +261,7 @@ and alert records name the verified operator or the closed outcome, never free t
 `records.append`, in the transaction of what it records: `approved`, `denied`, `consumed`. Each has
 the verified operator's ID, name and role **at that time**, the investigation, action, target,
 snapshot hash, the investigation hash, an optional `reason`, `schema_version`, a `content_hash`
-(SHA-256 of canonical JSON, reproducible from the row) and a per-table `seq`. **No model text is
+(SHA-256 of canonical JSON, reproducible from the row) and a per-table `seq`. Since 6c every record is also a link in the organization's hash chain, written in the same transaction (`docs/AUDIT.md`). **No model text is
 ever copied into a record.**
 
 ## Threat model
@@ -276,13 +276,13 @@ ever copied into a record.**
 | **Cross-tenant approval** | The organization comes only from the verified token; RLS; composite foreign keys; `org_id` in the consume condition; a stranger gets `404` | none expected |
 | **A viewer approves** | Role checked in the handler **and** again, from the live row, in the approving transaction and in the consume condition | none |
 | **Stale investigation** | Current prompt, current severity, open incident, checked under the incident's row lock | A decision made just before an escalation stands (it was right when made) |
-| **Tampered investigation** | The runtime role cannot update or delete investigations; the target and fit are re-derived from live data; the approver must send the hash they reviewed | **A forged `INSERT` by a compromised API role** naming a valid action with a fitting target looks like a real row. Closing it needs signing or chaining investigation rows (6c) |
+| **Tampered investigation** | The runtime role cannot update or delete investigations; the target and fit are re-derived from live data; the approver must send the hash they reviewed | **A forged `INSERT` by a compromised API role** naming a valid action with a fitting target looks like a real row. 6c evaluated a separate investigator role and kept it open: it closes nothing while the same role can insert approvals and executions (`docs/DECISIONS.md`, Stage 6c). Reconciliation in `audit-verify` finds an approval or execution inserted without its record |
 | **Target changes before execution** | The snapshot is exact; 6b re-derives it and consume requires an exact `snapshot_sha256` match; a mismatch refuses without burning, and a re-approval is needed | 6b must actually re-derive (6a gives the function and a test) |
 | **Concurrent double approval** | The incident row lock, plus a partial unique index on live approvals | none |
 | **Approval racing an escalation or close** | Approve, deny, the incident engine (every join `UPDATE`s the row) and `transition` all conflict on the **same row lock** (`SELECT ... FOR UPDATE` needs only the existing `UPDATE` grant). Tested both ways | none |
 | **Injection through report or reason** | The report never feeds the action or target (code-derived); the approver picks from code-built candidates; the reason is one plain line, ≤500 characters, no control or invisible characters, stored as data, never logged, JSON-escaped by the CLI and labelled untrusted by the API | An approver who obeys a persuasive model. A notice is shown; it cannot stop a person |
 | **Approver approves their own operator-created incident** | Not applicable today: incidents are created only by correlation rules and have no human creator. No self-approval rule is added because there is nothing to compare | Revisit when the console (7) lets operators create incidents |
-| **An admin mints an approver for themself** | Nothing prevents it: the admin CLI is trusted and its `--actor` is self-declared | Open (6c, 7) |
+| **An admin mints an approver for themself** | Nothing prevents it: the admin CLI is trusted and its `--actor` is self-declared | Open (7). The admin CLI actor is still self-declared; `docs/AUDIT.md` |
 | **Lockout by the failed-login limit** | Limit is per direct peer address; `X-Forwarded-For` is not trusted | **All operators behind one shared proxy share one address: one attacker can lock them out for a minute at a time** (trusted-proxy setting needed, 9/10) |
 | **Replay of an execute** | `UNIQUE (org_id, approval_id)`; a replay returns the first result; consume is single use | none |
 | **Double execute under concurrency** | Incident row lock, then approval row lock; 20 concurrent calls give one execution (tested) | none |
@@ -301,15 +301,16 @@ ever copied into a record.**
 - **6b** (done) re-derives the snapshot with `actions.snapshot_for`, consumes with `consume_in`
   and writes its records through `records.append`. It runs in the API process with the API's
   database role.
-- **6c** changes only the body of `records.append` (chain link under a per-organization advisory
-  lock, same transaction). Records already carry `schema_version`, `content_hash` and `seq`.
-  Actor-on-revocation and verifying investigation rows are 6c.
+- **6c** (done) changed the body of `records.append`: the chain link under a per-organization
+  advisory lock, in the same transaction (`docs/AUDIT.md`). It also records who revoked agent
+  tokens, API keys and operator tokens. Verifying investigation rows is not built.
 
 ## Open
 
 - The admin CLI (`operator-*`, `mcp-approve`, ...) is still self-declared; operator and token
   creation record `created_by` as a name.
-- Revoking an operator token does not record who (log line only).
+- Revoking an operator token records `cli:<actor> (self-declared)` (6c); it is still not a
+  verified identity.
 - `approvals` and `operator_tokens` are never pruned (9). The API's database role can insert an
   approval row, so a compromised API role could mint one it knows the hash of; the chain (6c) and a
   separate executor role (6b) are the answer.
@@ -318,7 +319,7 @@ ever copied into a record.**
   reverse action by hand, e.g. `guard-settings-set`); a sweeper for executions whose verify or
   alert never ran; a separate executor database role; the two-person rule beyond
   `EXECUTOR_REQUIRE_DIFFERENT_OPERATOR`.
-- `agent_tokens` and `api_keys` have no revoker column: the verified operator is in the `executed`
-  record and the log line only.
+- `agent_tokens`, `api_keys` and `operator_tokens` record who revoked (6c): the verified operator
+  for an execution, `cli:<actor> (self-declared)` for the admin CLI.
 - The verify probe covers the cache of the **executor's own process**; other processes are
   bounded by the same lifetime and the same settings.

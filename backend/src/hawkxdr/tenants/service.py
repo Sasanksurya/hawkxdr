@@ -13,6 +13,7 @@ from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from hawkxdr.core import actors
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import ApiKey, Application, Organization
 from hawkxdr.core.db.session import tenant_session
@@ -156,22 +157,39 @@ async def rotate_api_key(factory: SessionFactory, org_id: UUID, key_id: UUID) ->
         )
 
 
-async def revoke_api_key_in(session: AsyncSession, key_id: UUID) -> None:
-    """Revoke a key inside the caller's transaction. Revoking again keeps the first time."""
+async def revoke_api_key_in(session: AsyncSession, key_id: UUID, revoked_by: str) -> None:
+    """Revoke a key inside the caller's transaction.
+
+    Revoking again keeps the first time and the first revoker.
+
+    ``revoked_by`` is ``actors.operator_actor(...)`` (verified) or ``actors.cli_actor(...)``
+    (self-declared); any other text is refused.
+    """
+    try:
+        actors.require_revoker(revoked_by)
+    except ValueError as error:
+        raise TenantError(str(error)) from None
     revoked = await session.scalar(
         update(ApiKey)
         .where(ApiKey.id == key_id)
-        .values(revoked_at=func.coalesce(ApiKey.revoked_at, func.now()))
+        .values(
+            revoked_at=func.coalesce(ApiKey.revoked_at, func.now()),
+            revoked_by=func.coalesce(ApiKey.revoked_by, revoked_by),
+        )
         .returning(ApiKey.id)
     )
     if revoked is None:
         raise TenantError("API key not found")
 
 
-async def revoke_api_key(factory: SessionFactory, org_id: UUID, key_id: UUID) -> None:
-    """Revoke a key. Revoking again keeps the original revocation time."""
+async def revoke_api_key(factory: SessionFactory, org_id: UUID, key_id: UUID, actor: str) -> None:
+    """Revoke a key from the admin command line. The actor is self-declared, never verified.
+
+    Revoking again keeps the original revocation time and revoker.
+    """
+    revoked_by = actors.cli_actor(clean_actor(actor))
     async with tenant_session(factory, org_id) as session:
-        await revoke_api_key_in(session, key_id)
+        await revoke_api_key_in(session, key_id, revoked_by)
 
 
 def active_key_clause() -> ColumnElement[bool]:

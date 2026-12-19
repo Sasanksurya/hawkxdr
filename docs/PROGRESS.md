@@ -56,7 +56,10 @@
     (`docs/APPROVALS.md`)
   - [x] 6b idempotent executor and verify (`hawkxdr-operator execute|status`, `POST .../execute`,
     five more gate checks; see `docs/APPROVALS.md`)
-  - [ ] 6c hash-chained audit log, pruning, actor on revocations
+  - [x] 6c hash-chained audit log (`audit-verify`, anchors), who revoked on agent tokens, API keys
+    and operator tokens, the evaluation of a separate investigator role (kept open), four more
+    gate checks (`docs/AUDIT.md`). **Pruning moved to 6d.**
+  - [ ] 6d pruning and retention (its own database role, dry-run first)
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
 - [ ] 9 Scale + reliability
@@ -463,3 +466,49 @@ destinations. `GET` and `status` never verify or alert.
   `make policy` 101/101, lint and typecheck clean, `make gate` 41/41 (the first two runs found a
   gate seeding gap and a check order, both fixed in the gate itself).
 - CI changes for 6b have not run on GitHub (not pushed).
+
+## Open after 6c
+
+Done in 6c: every approval record is a link in a per-organization SHA-256 chain, written in the
+record's transaction under a per-organization lock; `hawkxdr-admin audit-verify` reports the
+first broken `seq` (gap, reorder, changed record, orphan, unchained record, state with no
+record); `audit-anchor` writes the chain head, MACed under its own key, as a log line;
+`revoked_by` on `agent_tokens`, `api_keys` and `operator_tokens` (verified operator from the
+executor, `cli:<actor> (self-declared)` from the admin CLI). Scope split by agreement: **pruning
+is 6d**, and the separate investigator role (item 3) is evaluated and **kept open**
+(`docs/DECISIONS.md`, Stage 6c).
+
+- **The chain does not stop a compromised writer inserting a fake record.** It proves no change
+  since writing. A record, approval and execution inserted together by the protocol look real.
+  Reconciliation only finds state inserted around the record writer (`docs/AUDIT.md`).
+- **A whole-chain rewrite and the loss of the tail are found only against an anchor kept outside
+  the database.** The `audit` service writes the lines to its log; **shipping that log to storage
+  the database administrator cannot change is not built** and is the operator's job. Records newer
+  than the newest anchor can be rewritten undetected.
+- **No scheduled `audit-verify`.** Only anchors run on a timer. Run the command from your own job
+  and alert on exit code 1; the stage that adds metrics and alerts (9) should own it.
+- **Executes and decisions of one organization are serialized at the record** (the chain lock
+  lasts to the end of the transaction). Other organizations are unaffected. Not measured under load.
+- **Separate investigator role: kept open.** It closes nothing while the API role can also insert
+  `approvals`, `executions` and `approval_records`. The real fix is an approver/executor role and
+  process split (6d or 9); see `docs/DECISIONS.md`.
+- **The admin CLI is still self-declared** (`--actor`), now also on `revoke-api-key` (required).
+  Guard settings, alert destinations, operators, MCP approvals and other admin actions are still
+  not chained or audited.
+- **Signing-secret revocation records no revoker** (`app_signing_secrets`), by agreement.
+- **Old revocations are labelled `unknown (before stage 6c)`.**
+- **`investigations` rows are not chained**; they are covered only through the investigation hash
+  inside the `approved` record.
+- **Upgrade needs two new variables and one new role.** Set `HAWKXDR_AUDIT_PASSWORD` and
+  `AUDIT_ANCHOR_KEY` (`openssl rand -hex 32`, not the master key) in `deploy/.env`, run `make roles`,
+  then `make up`; Compose will not start without them. A volume that already has a
+  `hawkxdr_audit` role keeps that role's old password (`make roles` never changes one).
+- **Master-key rotation does not touch the chain or the anchors** (they use no master-key
+  material); rotating `AUDIT_ANCHOR_KEY` makes older anchor lines fail their MAC.
+- `tests/test_outage.py::test_only_server_errors_are_outages_while_the_database_answers[23505-False]`
+  failed once in a full run that overlapped another test run on the same machine and passed on
+  rerun; not caused by 6c, cause not found.
+- `make gate` took over 10 minutes of wall time in this run (45/45); it has not been timed before.
+- CI changes for 6c have not run on GitHub (not pushed).
+- Measured before the 6c commit: 1480 backend tests passed (run in four parallel groups), policy
+  101/101, lint and `mypy --strict` clean, `make gate` 45/45.

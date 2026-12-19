@@ -17,13 +17,14 @@ import structlog
 from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from hawkxdr.core import actors
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import AgentToken, Application, McpServer, McpTool
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.mcp_gateway.content import NAME, SERVER_NAME
 from hawkxdr.mcp_gateway.decision import AppRegistry, ToolEntry, decide
 from hawkxdr.mcp_gateway.reconcile import Status
-from hawkxdr.tenants.service import TenantError
+from hawkxdr.tenants.service import TenantError, clean_actor
 
 log = structlog.get_logger(__name__)
 
@@ -240,30 +241,38 @@ async def touch(factory: SessionFactory, principal: Principal) -> None:
         )
 
 
-async def revoke_in(session: AsyncSession, token_id: UUID, actor: str) -> bool:
+async def revoke_in(session: AsyncSession, token_id: UUID, revoked_by: str) -> bool:
     """Revoke a token inside the caller's transaction. Returns whether this call revoked it.
 
-    ``False`` means it was already revoked, which is not an error. The caller logs after commit.
+    ``revoked_by`` is ``actors.operator_actor(...)`` (verified) or ``actors.cli_actor(...)``
+    (self-declared); any other text is refused. ``False`` means it was already revoked, which
+    is not an error (the first revoker is kept). The caller logs after commit.
     """
-    if not actor.strip() or len(actor) > 200:
-        raise TenantError("actor must be 1 to 200 characters")
+    try:
+        actors.require_revoker(revoked_by)
+    except ValueError as error:
+        raise TenantError(str(error)) from None
     found = await session.scalar(select(AgentToken.id).where(AgentToken.id == token_id))
     if found is None:
         raise TenantError("token not found")
     revoked = await session.scalar(
         update(AgentToken)
         .where(AgentToken.id == token_id, AgentToken.revoked_at.is_(None))
-        .values(revoked_at=func.now())
+        .values(revoked_at=func.now(), revoked_by=revoked_by)
         .returning(AgentToken.id)
     )
     return revoked is not None
 
 
 async def revoke(factory: SessionFactory, org_id: UUID, token_id: UUID, actor: str) -> None:
-    """Revoke a token. It stops working on its next use."""
+    """Revoke a token from the admin command line. The actor is self-declared, never verified.
+
+    It stops working on its next use. The row records ``cli:<actor> (self-declared)``.
+    """
+    revoked_by = actors.cli_actor(clean_actor(actor))
     async with tenant_session(factory, org_id) as session:
-        await revoke_in(session, token_id, actor)
-    log.info("agent_token_revoked", org_id=str(org_id), token_id=str(token_id), actor=actor)
+        await revoke_in(session, token_id, revoked_by)
+    log.info("agent_token_revoked", org_id=str(org_id), token_id=str(token_id), actor=revoked_by)
 
 
 async def list_tokens(

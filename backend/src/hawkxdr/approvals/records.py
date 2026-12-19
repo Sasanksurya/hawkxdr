@@ -1,9 +1,9 @@
 """The one place approval records are written.
 
 Records are append-only and immutable. Each carries a ``schema_version`` and a ``content_hash``:
-SHA-256 over its canonical JSON (sorted keys, no spaces, the database time as ISO text). Stage
-6c chains them by changing this function only: every record of this stage is written here, in
-the transaction of the decision it records.
+SHA-256 over its canonical JSON (sorted keys, no spaces, the database time as ISO text). Every
+record is written here, in the transaction of the decision it records, and chained in the same
+transaction (stage 6c, ``audit.chain``): a record whose transaction rolls back leaves no link.
 
 A record holds IDs, hashes, the operator as verified, and the operator's reason (untrusted
 text). It never holds report text from a model.
@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.approvals.operators import VerifiedOperator
+from hawkxdr.audit.chain import append_link
 from hawkxdr.core.db.models import ApprovalRecord
 
 SCHEMA_VERSION = 1
@@ -107,6 +108,9 @@ async def append(
 ) -> UUID:
     """Add one record in the caller's transaction and return its ID.
 
+    The record is also added to the organization's hash chain, in the same transaction, under the
+    organization's chain lock (taken last: after any incident or approval row lock).
+
     ``execution_id``, ``outcome`` and ``detail`` are for the kinds of an execution only. ``detail``
     holds closed codes, numbers and IDs: never text from a model or an operator.
     """
@@ -139,6 +143,7 @@ async def append(
         detail=detail,
         schema_version=version,
     )
+    digest = content_hash(fields)
     session.add(
         ApprovalRecord(
             id=record_id,
@@ -160,9 +165,10 @@ async def append(
             outcome=outcome,
             detail=detail,
             schema_version=version,
-            content_hash=content_hash(fields),
+            content_hash=digest,
             created_at=created_at,
         )
     )
     await session.flush()
+    await append_link(session, operator.org_id, record_id, digest)
     return record_id

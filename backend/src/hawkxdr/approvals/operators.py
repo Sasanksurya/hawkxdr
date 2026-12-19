@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from hawkxdr.approvals import tokens
 from hawkxdr.approvals.errors import ApprovalRefused
+from hawkxdr.core import actors
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import Operator, OperatorToken, Organization
 from hawkxdr.core.db.session import tenant_session
@@ -191,18 +192,21 @@ async def list_tokens(
 
 
 async def revoke_token(factory: SessionFactory, org_id: UUID, token_id: UUID, actor: str) -> None:
-    """Revoke an operator token. The actor is logged only: the table keeps no revoker (6c)."""
-    actor = clean_actor(actor)
+    """Revoke an operator token. The actor is self-declared (admin CLI), never verified.
+
+    The row records ``cli:<actor> (self-declared)``.
+    """
+    revoked_by = actors.cli_actor(clean_actor(actor))
     async with tenant_session(factory, org_id) as session:
         done = await session.scalar(
             update(OperatorToken)
             .where(OperatorToken.id == token_id, OperatorToken.revoked_at.is_(None))
-            .values(revoked_at=func.now())
+            .values(revoked_at=func.now(), revoked_by=revoked_by)
             .returning(OperatorToken.id)
         )
         if done is None:
             raise TenantError("token not found or already revoked")
-    log.info("operator_token_revoked", org_id=str(org_id), token_id=str(token_id), actor=actor)
+    log.info("operator_token_revoked", org_id=str(org_id), token_id=str(token_id), actor=revoked_by)
 
 
 async def authenticate(

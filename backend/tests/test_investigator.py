@@ -17,7 +17,7 @@ from sqlalchemy.exc import DBAPIError
 from typer.testing import CliRunner
 
 from hawkxdr.alerts.pseudonyms import Pseudonymizer
-from hawkxdr.core import tracing
+from hawkxdr.core import actors, tracing
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import (
     AgentToken,
@@ -139,6 +139,7 @@ async def add_token(factory: SessionFactory, tenant: Tenant, *, revoked: bool = 
                 tools=["a__b"],
                 expires_at=datetime.now(UTC) + timedelta(hours=1),
                 revoked_at=datetime.now(UTC) if revoked else None,
+                revoked_by=actors.cli_actor("test") if revoked else None,
                 created_by="test",
             )
         )
@@ -373,7 +374,12 @@ async def test_revoke_when_the_token_is_already_revoked_falls_back_or_escalates(
     result, _ = await run(factory, other_tenant, incident_id)
     assert result["target"] == {"kind": "app_tokens", "id": str(other_tenant.app_id)}
     async with tenant_session(factory, other_tenant.org_id) as session:
-        await session.execute(text("UPDATE agent_tokens SET revoked_at = now()"))
+        await session.execute(
+            text(
+                "UPDATE agent_tokens SET revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)'"
+            )
+        )
     second, _ = await make_incident(factory, other_tenant, key=f"token:{dead}")
     again, _ = await run(factory, other_tenant, second)
     assert again["recommended_action"] == "escalate_to_human"
@@ -607,7 +613,12 @@ async def test_an_injection_cannot_pick_a_target_or_an_action_that_does_not_fit(
 ) -> None:
     # The other organization has live tokens; this one has none but the seed's, revoked.
     async with tenant_session(factory, tenant.org_id) as session:
-        await session.execute(text("UPDATE agent_tokens SET revoked_at = now()"))
+        await session.execute(
+            text(
+                "UPDATE agent_tokens SET revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)'"
+            )
+        )
     victim = await add_token(factory, other_tenant)
     rows = [("event", {"attributes": {"content": INJECTION}})]
     incident_id, _ = await make_incident(factory, tenant, rows=rows)
@@ -930,7 +941,12 @@ async def test_the_header_line_is_exact_and_sits_outside_the_evidence(
 
 async def revoke_all_tokens(factory: SessionFactory, tenant: Tenant) -> None:
     async with tenant_session(factory, tenant.org_id) as session:
-        await session.execute(text("UPDATE agent_tokens SET revoked_at = now()"))
+        await session.execute(
+            text(
+                "UPDATE agent_tokens SET revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)'"
+            )
+        )
 
 
 GUARDS = [("block", False), ("alert_only", False), ("block", True), ("alert_only", True)]

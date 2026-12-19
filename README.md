@@ -26,6 +26,10 @@ Jaeger, the local trace viewer, is at http://127.0.0.1:16686.
 **Upgrading a volume created before stage 1c:** set `HAWKXDR_RELAY_PASSWORD` in
 `deploy/.env`, then run `make roles` before `make up`.
 
+**Upgrading a volume created before stage 6c:** set `HAWKXDR_AUDIT_PASSWORD` and `AUDIT_ANCHOR_KEY`
+(`openssl rand -hex 32`, not the master key) in `deploy/.env`, then run `make roles` before
+`make up`. Compose will not start without them. See `docs/AUDIT.md`.
+
 `make migrate` applies migrations and creates the next three monthly `events` partitions.
 The `maintenance` service keeps them ahead, at start-up and daily. Kubernetes will use a
 CronJob running `hawkxdr-admin ensure-partitions` instead (stage 9).
