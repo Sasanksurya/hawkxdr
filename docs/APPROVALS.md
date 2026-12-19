@@ -311,7 +311,7 @@ ever copied into a record.**
   creation record `created_by` as a name.
 - Revoking an operator token records `cli:<actor> (self-declared)` (6c); it is still not a
   verified identity.
-- `approvals` and `operator_tokens` are never pruned (9). The API's database role can insert an
+- `approvals` are never pruned; expired `operator_tokens` are (`docs/RETENTION.md`). The API's database role can insert an
   approval row, so a compromised API role could mint one it knows the hash of; the chain (6c) and a
   separate executor role (6b) are the answer.
 - The failed-login limit locks out operators behind one proxy (above).

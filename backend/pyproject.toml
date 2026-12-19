@@ -58,6 +58,10 @@ ignore = ["D203", "D213"]
 # S608: test SQL interpolates table names from our own models, never input.
 "tests/**" = ["S101", "S105", "S106", "S603", "S608", "PT012", "D102", "D103"]
 "migrations/**" = ["D103"]
+# S608: these build SQL only from their own constants (table and column names, fixed ages);
+# every value from outside is a bound parameter.
+"migrations/versions/0018_retention.py" = ["D103", "S608"]
+"src/hawkxdr/retention/rules.py" = ["S608"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["typer.Argument", "typer.Option"]

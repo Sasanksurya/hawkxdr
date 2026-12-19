@@ -53,6 +53,12 @@ WAIT_SECONDS = 45.0
 # How long a second, wrong alert has to arrive before "exactly one" is believed.
 ALERT_SETTLE_SECONDS = 4.0
 INSECURE = "ALERTS_ALLOW_INSECURE_DESTINATIONS"
+# How old the retention checks make their rows; the periods they use are shorter.
+OLD_DAYS = 40
+# Every long-running service with Python in it; the retention service runs one command.
+RUNNING_SERVICES = (
+    "api", "relay", "worker", "alerts", "investigator", "mcp-gateway", "audit", "maintenance",
+)  # fmt: skip
 GATEWAY_URL = os.environ.get("HAWKXDR_GATEWAY_URL", "http://127.0.0.1:8100")
 TOKEN_PATH = "/v1/agent-tokens"  # noqa: S105  (a URL path, not a secret)
 MCP_INSECURE = "MCP_ALLOW_INSECURE_UPSTREAMS"
@@ -339,6 +345,67 @@ async def count(org_id: UUID, query: str) -> int:
     return int(output.strip())
 
 
+async def retention_run(*args: str) -> tuple[int, dict[str, Any]]:
+    """Run ``retention-run`` in its one-shot service, with periods of 30 and 90 days."""
+    code, out, err = await compose_raw(
+        "run", "--rm", "--no-deps", "-T",
+        "-e", "RETENTION_EVENT_DAYS=30", "-e", "RETENTION_INCIDENT_DAYS=90",
+        "-e", "RETENTION_EVENT_KEY_DAYS=30", "-e", "RETENTION_TOKEN_DAYS=30",
+        "-e", "RETENTION_TOOL_CHANGE_DAYS=180",
+        "retention", *args,
+    )  # fmt: skip
+    require(code in (0, 1, 2), f"retention-run could not be started (exit {code}): {err[-200:]}")
+    return code, json.loads(out) if code != 2 else {}
+
+
+async def psql_as(role: str, sql: str) -> str:
+    """Run ``sql`` as ``role`` and return what it said, errors included."""
+    _, out, err = await compose_raw(
+        "exec", "-T", "postgres", "psql", "-U", role, "-d", "hawkxdr",
+        "-qtAX", "-v", "ON_ERROR_STOP=1", "-c", sql,
+    )  # fmt: skip
+    return out + err
+
+
+async def retention_tenant() -> tuple[UUID, UUID]:
+    """Create an organization and application of the gate's own, to prune."""
+    org = (await admin("create-org", f"gate-retention-{uuid4().hex[:12]}"))["org_id"]
+    app = (await admin("create-app", "--org-id", org, "gate"))["app_id"]
+    return UUID(org), UUID(app)
+
+
+async def seed_event(org: UUID, app: UUID, age_days: int, *, processed: bool = True) -> UUID:
+    """Store an event received ``age_days`` ago, with its key and processing record."""
+    row, event = uuid4(), uuid4().hex
+    then = f"now() - interval '{age_days} days'"
+    sql = (
+        "INSERT INTO events (id, received_at, org_id, app_id, event_id, type, payload) "  # noqa: S608
+        f"VALUES ('{row}', {then}, '{org}', '{app}', '{event}', 'gate', '{{}}'); "
+        "INSERT INTO event_keys (app_id, event_id, org_id, received_at) "
+        f"VALUES ('{app}', '{event}', '{org}', {then}); "
+    )
+    if processed:
+        sql += (
+            "INSERT INTO event_processing (org_id, event_row_id, processed_at) "  # noqa: S608
+            f"VALUES ('{org}', '{row}', {then})"
+        )
+    await superuser(sql)
+    return row
+
+
+async def seed_open_incident(org: UUID, app: UUID, item: UUID) -> None:
+    """Store an unresolved incident that refers to the event ``item``."""
+    incident = uuid4()
+    await superuser(
+        "INSERT INTO incidents (id, org_id, app_id, rule_id, correlation_key, title, severity, "  # noqa: S608
+        "active, first_seen, last_seen, item_count) "
+        f"VALUES ('{incident}', '{org}', '{app}', 'gate', 'actor:gate', 'gate', 'low', false, "
+        "now(), now(), 1); "
+        "INSERT INTO incident_items (incident_id, item_id, org_id, rule_id, item_type, label, "
+        f"seen_at) VALUES ('{incident}', '{item}', '{org}', 'gate', 'event', 'gate', now())"
+    )
+
+
 async def eventually(read: Callable[[], Awaitable[bool]], what: str) -> None:
     """Poll until ``read`` is true."""
     deadline = time.monotonic() + WAIT_SECONDS
@@ -528,6 +595,7 @@ class Gate:
     key_id: str = ""
     marker: str = field(default_factory=lambda: f"gate-{uuid4().hex[:12]}")
     anchor_log: str = ""
+    retention_org: UUID | None = None
 
     def tenant(self, name: str) -> Tenant:
         """Return a tenant made by the setup check."""
@@ -834,6 +902,118 @@ class Gate:
         script = f"import os; print(','.join(n for n in {other} if n in os.environ))"
         found = (await compose("exec", "-T", "audit", "python", "-c", script)).strip()
         require(found == "", f"the audit service has {found} in its environment")
+
+    # --- stage 6d: pruning and retention ------------------------------------------------------
+
+    async def retention_prunes_only_old_unheld_rows(self) -> None:
+        """Seed one old, one held, one unprocessed and one new event, then dry run and apply.
+
+        Only the gate's own organizations are ever pruned: the stack may hold real data.
+        """
+        org, app = await retention_tenant()
+        other, other_app = await retention_tenant()
+        await compose(
+            "exec", "-T", "postgres", "psql", "-U", "hawkxdr_owner", "-d", "hawkxdr", "-qtAX",
+            "-v", "ON_ERROR_STOP=1", "-c",
+            f"SELECT public.create_events_partition((now() - interval '{OLD_DAYS} days')::date)",
+        )  # fmt: skip
+        await seed_event(org, app, OLD_DAYS)
+        held = await seed_event(org, app, OLD_DAYS)
+        await seed_event(org, app, OLD_DAYS, processed=False)
+        await seed_event(org, app, 0)
+        await seed_event(other, other_app, OLD_DAYS)
+        await seed_open_incident(org, app, held)
+        self.retention_org = org
+        counted = f"SELECT count(*) FROM events WHERE org_id = '{org}'"  # noqa: S608
+
+        code, plan = await retention_run("--org-id", str(org))
+        require(code == 0 and plan["mode"] == "dry_run", "the dry run failed")
+        found = plan["organizations"][0]
+        require(found["eligible"]["events"] == 1, f"eligible: {found['eligible']['events']}")
+        held_counts = found["held"].get("events")
+        require(held_counts == {"incident": 1, "unprocessed": 1}, f"held: {held_counts}")
+        require(await superuser(counted) == "4", "the dry run changed something")
+
+        code, done = await retention_run(
+            "--org-id", str(org), "--apply", "--as-of", plan["as_of"], "--actor", "gate"
+        )
+        require(code == 0 and done["complete"], "the apply failed")
+        deleted = done["organizations"][0]["deleted"]
+        expected = {"events": 1, "event_keys": 1, "event_processing": 1}
+        require(deleted == expected, f"deleted: {deleted}")
+        require(await superuser(counted) == "3", "the wrong number of events is left")
+        kept = f"SELECT count(*) FROM events WHERE org_id = '{other}'"  # noqa: S608
+        require(await superuser(kept) == "1", "another organization was pruned")
+        actors = await superuser(
+            f"SELECT DISTINCT actor FROM retention_log WHERE org_id = '{org}'"  # noqa: S608
+        )
+        require(actors == "cli:gate (self-declared)", f"logged actor: {actors}")
+
+    async def retention_is_fenced(self) -> None:
+        """Check the confirmations, the database's own holds and the audit trail."""
+        org = self.retention_org
+        require(org is not None, "the retention seed did not complete")
+        a = self.tenant("A").org_id
+        past = "2000-01-01T00:00:00+00:00"
+        code, _ = await retention_run("--all", "--apply", "--as-of", past, "--actor", "gate")
+        require(code == 2, f"--apply --all without --yes-all exited {code}")
+        future = "2999-01-01T00:00:00+00:00"
+        code, _ = await retention_run(
+            "--org-id", str(org), "--apply", "--as-of", future, "--actor", "gate"
+        )
+        require(code == 2, f"an --as-of in the future exited {code}")
+
+        # A delete with no condition, as the retention role: the database keeps what is held.
+        await psql_as("hawkxdr_retention", f"SET app.current_org_id = '{org}'; DELETE FROM events")  # noqa: S608
+        left = await superuser(f"SELECT count(*) FROM events WHERE org_id = '{org}'")  # noqa: S608
+        require(left == "3", f"the database let held or new events go: {left} left")
+        for table in ("approval_records", "audit_chain", "approvals", "executions"):
+            refused = await psql_as(
+                "hawkxdr_retention",
+                f"SET app.current_org_id = '{a}'; DELETE FROM {table}",  # noqa: S608
+            )
+            require("permission denied" in refused, f"the retention role may delete {table}")
+        for table in ("events", "event_keys", "event_processing", "guard_decisions"):
+            refused = await psql_as(
+                "hawkxdr_app",
+                f"SET app.current_org_id = '{a}'; DELETE FROM {table}",  # noqa: S608
+            )
+            require("permission denied" in refused, f"the runtime role may delete {table}")
+
+        counts = (
+            f"SELECT (SELECT count(*) FROM approval_records WHERE org_id = '{a}') || ',' || "  # noqa: S608
+            f"(SELECT count(*) FROM audit_chain WHERE org_id = '{a}')"
+        )
+        before = await superuser(counts), await audit_verify("--org-id", str(a))
+        code, dry = await retention_run("--org-id", str(a))
+        require(code == 0, "the dry run of tenant A failed")
+        code, _ = await retention_run(
+            "--org-id", str(a), "--apply", "--as-of", dry["as_of"], "--actor", "gate"
+        )
+        require(code == 0, "the apply of tenant A failed")
+        after = await superuser(counts), await audit_verify("--org-id", str(a))
+        require(before == after, "the audit trail changed with a prune")
+
+    async def retention_secrets_stay_with_the_retention_service(self) -> None:
+        """Check that no other service is given the retention database URL."""
+        name = "RETENTION_DATABASE_URL"
+        # Every service in the file, whether or not it runs. The output holds every secret,
+        # so only the names of services are ever taken from it.
+        config = json.loads(await compose("--profile", "retention", "config", "--format", "json"))[
+            "services"
+        ]
+        holders = sorted(s for s, spec in config.items() if name in spec.get("environment", {}))
+        require(holders == ["retention"], f"services with {name}: {holders}")
+        require(len(config) > len(RUNNING_SERVICES), "the Compose file was not read")
+        names = (name, "HAWKXDR_MASTER_KEY", "DATABASE_URL", "MIGRATION_DATABASE_URL")
+        script = f"import os; print(','.join(n for n in {names!r} if n in os.environ))"
+        for service in RUNNING_SERVICES:
+            found = (await compose("exec", "-T", service, "python", "-c", script)).strip()
+            require(name not in found.split(","), f"the {service} service has {name}")
+        mine = await compose(
+            "run", "--rm", "--no-deps", "-T", "--entrypoint", "python", "retention", "-c", script
+        )
+        require(mine.strip() == name, f"the retention service has: {mine.strip()}")
 
     async def revokers_are_recorded(self) -> None:
         """Check that a revocation names who made it and a typed name is never called verified."""
@@ -1993,6 +2173,18 @@ async def main() -> int:
         (
             "audit: revocations name a verified operator or a self-declared CLI actor",
             gate.revokers_are_recorded,
+        ),
+        (
+            "retention: a dry run changes nothing; apply takes only old, unheld rows",
+            gate.retention_prunes_only_old_unheld_rows,
+        ),
+        (
+            "retention: --yes-all, no future, database holds, audit trail untouched",
+            gate.retention_is_fenced,
+        ),
+        (
+            "retention: only the retention service has RETENTION_DATABASE_URL",
+            gate.retention_secrets_stay_with_the_retention_service,
         ),
     ]
     results: list[tuple[str, str]] = []

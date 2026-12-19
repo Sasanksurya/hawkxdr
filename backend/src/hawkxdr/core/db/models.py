@@ -149,7 +149,11 @@ class EventKey(Timestamps, Base):
     """
 
     __tablename__ = "event_keys"
-    __table_args__ = (_app_fk(), Index(None, "org_id", "app_id"))
+    __table_args__ = (
+        _app_fk(),
+        Index(None, "org_id", "app_id"),
+        Index(None, "org_id", "received_at"),
+    )
 
     app_id: Mapped[UUID] = mapped_column(primary_key=True)
     event_id: Mapped[str] = mapped_column(String(200), primary_key=True)
@@ -180,6 +184,7 @@ class EventProcessing(Timestamps, Base):
     """One row per event a worker has processed. The key makes processing idempotent."""
 
     __tablename__ = "event_processing"
+    __table_args__ = (Index(None, "org_id", "processed_at"),)
 
     # No foreign key to ``events``: its primary key includes the partition key.
     org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
@@ -239,6 +244,7 @@ class McpGatewayEvent(UuidPrimaryKey, Timestamps, Base):
     __table_args__ = (
         _app_fk(),
         Index(None, "org_id", "created_at"),
+        Index(None, "org_id", "token_id"),
         {"comment": "Denied gateway calls: reason code, names and sizes. Never content."},
     )
 
@@ -348,6 +354,7 @@ class IncidentItem(Timestamps, Base):
     __table_args__ = (
         ForeignKeyConstraint(["org_id", "incident_id"], ["incidents.org_id", "incidents.id"]),
         UniqueConstraint("org_id", "rule_id", "item_id", name="uq_incident_items_org_id_rule_item"),
+        Index(None, "org_id", "item_id"),
     )
 
     incident_id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -862,4 +869,28 @@ class AuditChain(Base):
     record_id: Mapped[UUID]
     prev_hash: Mapped[str] = mapped_column(String(64))
     link_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class RetentionLog(UuidPrimaryKey, Base):
+    """What one retention batch deleted. Written only by the retention role (stage 6d).
+
+    Append-only for that role and not chained: whoever can write the database can rewrite it.
+    """
+
+    __tablename__ = "retention_log"
+    __table_args__ = (
+        Index(None, "org_id", "created_at"),
+        {"comment": "What each retention batch deleted. Append-only, not tamper-proof."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    run_id: Mapped[UUID]
+    as_of: Mapped[datetime]
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """The periods and limits used."""
+    counts: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """``{table: rows deleted}``."""
+    actor: Mapped[str] = mapped_column(String(300))
+    """``cli:<name> (self-declared)``."""
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -116,7 +116,7 @@ async def throwaway() -> AsyncIterator[Database]:
     from testcontainers.core.container import DockerContainer
     from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
-    superuser, owner, app, relay, audit = (secrets.token_hex(16) for _ in range(5))
+    superuser, owner, app, relay, audit, retention = (secrets.token_hex(16) for _ in range(6))
     container = (
         DockerContainer(IMAGE)
         .with_env("POSTGRES_PASSWORD", superuser)
@@ -125,6 +125,7 @@ async def throwaway() -> AsyncIterator[Database]:
         .with_env("HAWKXDR_APP_PASSWORD", app)
         .with_env("HAWKXDR_RELAY_PASSWORD", relay)
         .with_env("HAWKXDR_AUDIT_PASSWORD", audit)
+        .with_env("HAWKXDR_RETENTION_PASSWORD", retention)
         .with_volume_mapping(str(INIT_SCRIPT), "/docker-entrypoint-initdb.d/init-roles.sh", "ro")
         .with_exposed_ports(5432)
         .waiting_for(LogMessageWaitStrategy("database system is ready to accept connections"))

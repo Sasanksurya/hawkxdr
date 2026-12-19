@@ -522,3 +522,25 @@ around the record writer, after the fact.
 **Open item, not built:** a role split (investigator, and an approver/executor role) with grants
 that leave the intake path unable to write approvals. Planned with the pruning role in 6d or in
 scale and reliability (9).
+
+## Stage 6d: pruning and retention
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **An admin command, `retention-run`, in a one-shot Compose service with a profile. No scheduler** | A long-running worker on a timer | A delete nobody asked for is the worst failure. A cron job can call it; a timer needs alerting that does not exist yet (9) |
+| **Dry run by default. `--apply` needs `--as-of` and `--actor`; `--all` also needs `--yes-all`; a future `--as-of` is refused** | `--dry-run` flag; apply at "now" | The safe form is the short one. `--as-of` from the dry run means apply takes nothing newer than what was seen; a future one would shorten every period |
+| **Periods are opt-in environment variables; unset keeps for ever; minimum ages (7, 7, 30, 7, 90 days)** | Default periods | Upgrading must delete nothing. Minimums stop `0` and typos |
+| **Periods are platform-wide** | Per-organization settings | No per-tenant settings API or UI for it yet; nothing asked for it |
+| **Its own role, `hawkxdr_retention`**, `SELECT` on ID, time and reference columns only, `DELETE` on the pruned tables, `INSERT` on `retention_log` | Run as the owner or as `hawkxdr_app` | The owner can do anything; the runtime role reads payloads and is reachable from the network |
+| **The database enforces the minimum ages and the holds with `RESTRICTIVE` delete policies** | Trust the command | A bug or a stolen password cannot remove held or new rows. Configured periods longer than the minimum are not enforced there |
+| **To lock rows the role has `UPDATE` on one column, with a `RESTRICTIVE` update policy `WITH CHECK (false)`** | No row locks; lock through a function | `SELECT ... FOR UPDATE` needs some `UPDATE` privilege; the policy makes every write fail |
+| **`SKIP LOCKED` batches, one transaction each; `NOWAIT` for an incident's children, with a savepoint per incident; `lock_timeout` and `statement_timeout` set per transaction** | Waiting for locks; session settings | A prune must never block ingest, the guard or an approval. Per-transaction settings survive a transaction pooler |
+| **An incident is pruned whole, only if resolved and without any approval, record or execution** | Prune evidence but keep the incident | Anyone auditing a decision needs what was decided on |
+| **Raw rows live as long as the incident that refers to them; unprocessed rows are never pruned** | Prune raw events on their own age | The masked evidence is a copy of part of them; the raw row is what was detected on. An unprocessed row was never seen by detection |
+| **No hold for `correlation_signals`; an `incident` hold for `mcp_gateway_events`** | Hold both | No incident, approval or record refers to a signal (opening an incident consumes them, and they matter for two days at most). `incident_items` refers to gateway denials |
+| **Tokens are held if an approval or a kept denial or incident names them; a tool's history if an approval targets it or a kept incident names a tool of that name** | Hold by age only | These are what a reader of a decision looks up. The name match is wider than needed, on purpose |
+| **`DELETE` on `events`, `event_keys`, `event_processing` and `guard_decisions` removed from `hawkxdr_app`** | Leave it | No application code deletes from them; retention now has its own role. The downgrade restores the grants |
+| **`retention_log`: one row per batch in the batch's transaction, insert-only, actor `cli:<name> (self-declared)`; not hash-chained** | One row per run; chain it | Per batch, the log cannot disagree with what was committed, also when a run stops half way. Chaining it is a second chain with its own anchors for a record the retention role writes itself |
+| **Rows are deleted, partitions are not dropped** | Drop old partitions | A partition mixes organizations, held and unheld rows, and only the owner can drop one |
+| **The approver/executor role split is left to stage 9** | Build it with this role | It changes the API process layout and is unrelated to pruning (Stage 6c, item 3) |
+

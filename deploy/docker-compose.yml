@@ -35,6 +35,7 @@ services:
       HAWKXDR_APP_PASSWORD: ${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}
       HAWKXDR_RELAY_PASSWORD: ${HAWKXDR_RELAY_PASSWORD:?set HAWKXDR_RELAY_PASSWORD}
       HAWKXDR_AUDIT_PASSWORD: ${HAWKXDR_AUDIT_PASSWORD:?set HAWKXDR_AUDIT_PASSWORD}
+      HAWKXDR_RETENTION_PASSWORD: ${HAWKXDR_RETENTION_PASSWORD:?set HAWKXDR_RETENTION_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
@@ -150,6 +151,34 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+
+  # Stage 6d: prunes old data, one command at a time (`docker compose run --rm retention ...`).
+  # A profile keeps `up` from starting it. It is the only service given RETENTION_DATABASE_URL,
+  # and it gets neither the master key nor DATABASE_URL: `make gate` checks both. A period left
+  # empty keeps that data for ever.
+  retention:
+    <<: *app-image
+    profiles: ["retention"]
+    entrypoint: ["hawkxdr-admin", "retention-run"]
+    command: []
+    environment:
+      RETENTION_DATABASE_URL: postgresql+asyncpg://hawkxdr_retention:${HAWKXDR_RETENTION_PASSWORD:?set HAWKXDR_RETENTION_PASSWORD}@postgres:5432/hawkxdr
+      RETENTION_EVENT_DAYS: ${RETENTION_EVENT_DAYS:-}
+      RETENTION_EVENT_KEY_DAYS: ${RETENTION_EVENT_KEY_DAYS:-}
+      RETENTION_INCIDENT_DAYS: ${RETENTION_INCIDENT_DAYS:-}
+      RETENTION_TOKEN_DAYS: ${RETENTION_TOKEN_DAYS:-}
+      RETENTION_TOOL_CHANGE_DAYS: ${RETENTION_TOOL_CHANGE_DAYS:-}
+      RETENTION_BATCH_SIZE: ${RETENTION_BATCH_SIZE:-1000}
+      RETENTION_LOCK_TIMEOUT_MS: ${RETENTION_LOCK_TIMEOUT_MS:-1000}
+      RETENTION_STATEMENT_TIMEOUT_MS: ${RETENTION_STATEMENT_TIMEOUT_MS:-30000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   api:
     <<: *app-image
