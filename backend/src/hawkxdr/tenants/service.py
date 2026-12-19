@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -156,17 +156,38 @@ async def rotate_api_key(factory: SessionFactory, org_id: UUID, key_id: UUID) ->
         )
 
 
+async def revoke_api_key_in(session: AsyncSession, key_id: UUID) -> None:
+    """Revoke a key inside the caller's transaction. Revoking again keeps the first time."""
+    revoked = await session.scalar(
+        update(ApiKey)
+        .where(ApiKey.id == key_id)
+        .values(revoked_at=func.coalesce(ApiKey.revoked_at, func.now()))
+        .returning(ApiKey.id)
+    )
+    if revoked is None:
+        raise TenantError("API key not found")
+
+
 async def revoke_api_key(factory: SessionFactory, org_id: UUID, key_id: UUID) -> None:
     """Revoke a key. Revoking again keeps the original revocation time."""
     async with tenant_session(factory, org_id) as session:
-        revoked = await session.scalar(
-            update(ApiKey)
-            .where(ApiKey.id == key_id)
-            .values(revoked_at=func.coalesce(ApiKey.revoked_at, func.now()))
-            .returning(ApiKey.id)
-        )
-        if revoked is None:
-            raise TenantError("API key not found")
+        await revoke_api_key_in(session, key_id)
+
+
+def active_key_clause() -> ColumnElement[bool]:
+    """Return the condition for a usable key: not revoked and not expired (database clock).
+
+    ``find_api_key`` and the executor's verify step both use it.
+    """
+    return ApiKey.revoked_at.is_(None) & or_(
+        ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()
+    )
+
+
+async def key_is_active(session: AsyncSession, key_id: UUID) -> bool:
+    """Whether API authentication would still accept the key with this ID (it checks the hash)."""
+    found = await session.scalar(select(ApiKey.id).where(ApiKey.id == key_id, active_key_clause()))
+    return found is not None
 
 
 async def find_api_key(session: AsyncSession, parsed: ParsedKey, raw: str) -> VerifiedKey | None:
@@ -181,11 +202,7 @@ async def find_api_key(session: AsyncSession, parsed: ParsedKey, raw: str) -> Ve
         ApiKey.last_used_at < func.now() - LAST_USED_RESOLUTION,
     )
     candidates = await session.execute(
-        select(ApiKey, stale).where(
-            ApiKey.key_prefix == parsed.prefix,
-            ApiKey.revoked_at.is_(None),
-            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
-        )
+        select(ApiKey, stale).where(ApiKey.key_prefix == parsed.prefix, active_key_clause())
     )
     for key, is_stale in candidates:
         if not hmac.compare_digest(key.key_hash, presented):

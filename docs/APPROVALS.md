@@ -1,4 +1,4 @@
-# Operators and approvals (Stage 6a)
+# Operators, approvals, execution and verification (Stages 6a and 6b)
 
 AI investigates, policy blocks, **a human approves**, the system acts and proves it worked. This
 stage builds the human step: verified operators, and an approval that issues a single-use token
@@ -111,7 +111,7 @@ The **approval token** is `hxp_<org>_<prefix>_<secret>`; only a keyed hash is st
 the approver's `--ttl-seconds` or `APPROVAL_TOKEN_DEFAULT_TTL_SECONDS` (10 min), at most
 `APPROVAL_TOKEN_MAX_TTL_SECONDS` (1 h); longer is **refused**. Expiry is the database clock.
 
-## Consuming (called by 6b; built and tested here)
+## Consuming (called by the executor, 6b)
 
 ```python
 await consume(factory, hasher, operator, raw_token, investigation_id=..., action=..., target=...,
@@ -130,7 +130,7 @@ of the same organization as well.
 
 ### The one rule for the target changing (TOCTOU)
 
-The executor (6b) **re-derives the snapshot** with `service.current_snapshot` (the same code
+The executor (6b) **re-derives the snapshot** with `actions.snapshot_for` (the same code
 approval used) and passes its hash. Any difference from the approved one refuses **without burning
 the approval**. For `app_tokens`: a token added, revoked or expired since approval changes the
 set, so the executor cannot proceed and **a new approval is needed**. The approved set is exact;
@@ -138,6 +138,122 @@ tokens issued after approval are not part of it and are not covered.
 
 `consume` does not re-check staleness: it proves "this human approved exactly this, and it is
 unchanged". Whether to still act after a severity rise is 6b's policy.
+
+## Executing (6b)
+
+An approver executes an approved action with **two credentials**: their own operator token and the
+approval token. Both are checked again, live, in the execution.
+
+```
+POST /v1/operator/approvals/{approval_id}/execute     {"approval_token": "hxp_..."}   (approver)
+GET  /v1/operator/approvals/{approval_id}/execution                                  (viewer or approver)
+hawkxdr-operator execute APPROVAL_ID --approval-token-env NAME [--token-env NAME]
+hawkxdr-operator status  APPROVAL_ID
+```
+
+The CLI takes the **name** of an environment variable for each token and never a token on the
+command line (a name that looks like a token is refused). Same authentication, roles and rate
+limits as 6a: `execute` counts in the decision bucket (10 a minute), `GET` in the read bucket.
+Before the approval token's hash has matched, every refusal is the one answer `refused`; the
+distinct codes (`target_changed`, `stale_*`, `expired`) appear only to a caller who held the token.
+
+### One transaction
+
+In **one** database transaction, under the incident's row lock and then the approval's:
+
+1. the operator is a live approver of the organization;
+2. the approval is active and unexpired, and the incident is not stale (`staleness()` is run
+   again here: a severity rise or a resolve since approval refuses, without burning);
+3. the snapshot is **re-derived** with `actions.snapshot_for` and compared with the approved one;
+4. `consume_in` burns the approval (the same conditional `UPDATE` as 6a, with the fresh hash);
+5. the action is performed by the **same service functions the admin CLI uses**, joined to this
+   session (`tokens.revoke_in`, `registry.block_in`, `service.revoke_api_key_in`,
+   `guard_settings.change_in`), with the verified operator as the actor
+   (`operator:<name> (<operator_id>)`);
+6. the `executions` row and the `executed` record are written (`records.append`).
+
+**Any failure rolls back all of it**, including the burn: a crash or an error between consume and
+the action leaves the approval unused and the target untouched (tested by forcing a failure after
+consume, in both the action and the record). A rolled-back attempt writes no record, only a log
+line. Nothing runs outside this transaction.
+
+### Idempotent
+
+`executions` has `UNIQUE (org_id, approval_id)`. A second `execute` of the same approval (a replay,
+or 20 concurrent calls) takes the row locks in turn and **returns the first execution's result**
+with `"replayed": true`. 20 concurrent executes give exactly one execution and one `executed`
+record.
+
+**An already-reached state is a recorded no-op, not an error.** One function,
+`actions.execution_plan`, decides from the fresh snapshot, inside the locked transaction:
+
+| Plan | When | Effect |
+|---|---|---|
+| `apply` | the approved snapshot hash equals the fresh one | act |
+| `noop_already_reached` | the goal already holds in the fresh snapshot (tokens already revoked, key already disabled, tool already blocked, guard already in block mode with `dry_run` off) | burn the approval and record `outcome: noop_already_reached`; **nothing is written to the target tables** (tested per action) |
+| `target_changed` | anything else differs | refused, **approval not burned** |
+
+Only for a no-op does `consume_in` skip the snapshot clause (`snapshot_sha256=None`); every other
+consume condition still applies.
+
+### What `enable_guard_block_mode` changes
+
+It sets **`enforcement = block` and `dry_run = false`**, because a tenant in a dry run still allows
+everything and "block mode" would otherwise verify as not blocking. **`kill_switch` and `fail_mode`
+are never touched.** `show` prints this (`will_change`: table, `sets`, `untouched`), the `executed`
+record's `detail` states it, and the result lists which fields actually changed. If the kill switch
+is on, the action still succeeds and **verification fails** (`kill_switch_on`) and alerts, which is
+the honest answer: the guard is not enforcing.
+
+### Optional: a different operator
+
+`EXECUTOR_REQUIRE_DIFFERENT_OPERATOR=true` refuses an execution by the operator who approved
+(`same_operator`, approval not burned). Off by default: with one approver per organization it would
+make execution impossible. The two-person rule beyond this is not built.
+
+## Verifying (6b)
+
+After the execution **commits**, in a **new session**, the executor checks the effect **at the
+enforcement point**, not in the table it just wrote:
+
+| Action | Check | Cache in front of it | Wait |
+|---|---|---|---|
+| `revoke_agent_tokens` | no approved token ID is still active, by the same `tokens.active_clause` that `authenticate` uses | none (`authenticate` reads the database on every call) | 0 |
+| `block_mcp_tool` | the gateway's own `decide()` over `load_app_registry` refuses the tool | none (the registry is read on every call) | 0 |
+| `disable_api_key` | the same `active_key_clause` that `find_api_key` uses finds no active key | none | 0 |
+| `enable_guard_block_mode` | a probe through `Guard.evaluate` (the real, cached settings resolver and OPA; records nothing) blocks a known injection | `CachedTenantSettings`, **`GUARD_SETTINGS_CACHE_SECONDS`** (default 5 s, maximum 300), per process, in the API and in the MCP gateway | cache lifetime + `EXECUTOR_VERIFY_MARGIN_SECONDS`, at most `EXECUTOR_VERIFY_MAX_WAIT_SECONDS` |
+
+The settings validator refuses a start where the maximum wait is shorter than the cache lifetime
+plus the margin. The wait is bounded and a stale cache can only make verification **fail**, never
+pass falsely: the probe reads through the same cached resolver the guard uses, after waiting out
+its lifetime. Results are appended as `verify_passed` or `verify_failed` records with closed
+codes (`kill_switch_on`, `dry_run_on`, `not_enforcing`, `not_blocked`, `probe_unavailable`, ...).
+A probe that cannot run is `verify_failed`, never a pass.
+
+**Verify runs inline in the execute request**, so the guard case takes up to the wait. A repeated
+`POST execute` for an execution with no verify record **resumes** it (one verify record per
+execution, by a unique index; concurrent resumes give one).
+
+### On `verify_failed`
+
+An alert is sent through the **existing alert destinations** (`alert_destinations`, encrypted URLs,
+the SSRF-guarded transport, retries; `min_severity` is ignored because a failed fix is always
+worth a message). The payload holds IDs and closed codes only: no token, no URL, no model or
+evidence text. The delivery ID is the execution ID, so a receiver can drop a duplicate. With no
+destination, the result is an `alert_failed` record with `no_destination`. **A failed verify never
+re-runs the action.**
+
+### Reads never act
+
+`GET .../execution` and `hawkxdr-operator status` are **strictly read-only**: they never verify and
+never send an alert. Only `POST execute` by an approver resumes an unfinished verify or alert.
+
+## Execution records
+
+`approval_records` gains `executed`, `verify_passed`, `verify_failed`, `alert_sent`, `alert_failed`
+(`schema_version` 2 for these; they carry `execution_id`, `outcome` and `detail` in the hash). All
+go through `records.append`, so 6c's chain still changes one function. `executed` and the verify
+and alert records name the verified operator or the closed outcome, never free text.
 
 ## Records
 
@@ -168,13 +284,23 @@ ever copied into a record.**
 | **Approver approves their own operator-created incident** | Not applicable today: incidents are created only by correlation rules and have no human creator. No self-approval rule is added because there is nothing to compare | Revisit when the console (7) lets operators create incidents |
 | **An admin mints an approver for themself** | Nothing prevents it: the admin CLI is trusted and its `--actor` is self-declared | Open (6c, 7) |
 | **Lockout by the failed-login limit** | Limit is per direct peer address; `X-Forwarded-For` is not trusted | **All operators behind one shared proxy share one address: one attacker can lock them out for a minute at a time** (trusted-proxy setting needed, 9/10) |
+| **Replay of an execute** | `UNIQUE (org_id, approval_id)`; a replay returns the first result; consume is single use | none |
+| **Double execute under concurrency** | Incident row lock, then approval row lock; 20 concurrent calls give one execution (tested) | none |
+| **Crash between consume and the action** | One transaction: everything rolls back, the approval is unused (tested by a forced failure after consume) | A crash after commit and before verify leaves a verify to resume (below) |
+| **Target changed after approval** | The snapshot is re-derived under the lock; a difference is refused **without burning**; an already-reached goal is a recorded no-op | none |
+| **Stolen approval token executes** | Needs a live approver's operator token of the same organization, in the transaction | an attacker with **both** |
+| **A viewer or another tenant executes** | Role from the live row; the organization comes from the token; refusals are uniform before the token hash matched | none |
+| **Stale cache makes verify pass falsely** | Verify waits out the cache lifetime and probes through the real cached resolver; a stale cache can only fail it | A guard cache in **another process** is bounded by the same TTL assumption; the gateway's own `GUARD_SETTINGS_CACHE_SECONDS` must not exceed the verify wait |
+| **Partial success** | A revoke that leaves a token active, a block that does not refuse, a guard not enforcing: each is `verify_failed` with a closed code and an alert | The action is not undone (no rollback, below) |
+| **Alert leaks secrets** | IDs and closed codes only; a canary test searches the body; destinations stay encrypted | none |
+| **Crash between the `verify_failed` commit and the alert** | The alert is at-least-once with the execution ID as delivery ID; **only `POST execute` (an approver) resumes** it. `GET` and `status` never verify or alert | Until an approver repeats the POST, **no alert is sent for that execution**; there is no sweeper |
 | **Master-key rotation** | Keyed hashes stop matching: every operator and approval token fails closed | Operators must be issued new tokens after a rotation |
 
-## What 6b and 6c rely on
+## What 6c relies on
 
-- **6b** calls `service.current_snapshot` and `service.consume`, and writes its own records through
-  `records.append`. The executor needs an authenticated approver (the person who runs it), so its
-  own DB role can later be separated from the API's.
+- **6b** (done) re-derives the snapshot with `actions.snapshot_for`, consumes with `consume_in`
+  and writes its records through `records.append`. It runs in the API process with the API's
+  database role.
 - **6c** changes only the body of `records.append` (chain link under a per-organization advisory
   lock, same transaction). Records already carry `schema_version`, `content_hash` and `seq`.
   Actor-on-revocation and verifying investigation rows are 6c.
@@ -188,3 +314,11 @@ ever copied into a record.**
   approval row, so a compromised API role could mint one it knows the hash of; the chain (6c) and a
   separate executor role (6b) are the answer.
 - The failed-login limit locks out operators behind one proxy (above).
+- **Not built in 6b:** undo or rollback of an executed action (an approver must re-approve a
+  reverse action by hand, e.g. `guard-settings-set`); a sweeper for executions whose verify or
+  alert never ran; a separate executor database role; the two-person rule beyond
+  `EXECUTOR_REQUIRE_DIFFERENT_OPERATOR`.
+- `agent_tokens` and `api_keys` have no revoker column: the verified operator is in the `executed`
+  record and the log line only.
+- The verify probe covers the cache of the **executor's own process**; other processes are
+  bounded by the same lifetime and the same settings.

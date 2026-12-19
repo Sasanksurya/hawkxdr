@@ -29,6 +29,7 @@ NO_UPDATE = {
     "mcp_gateway_events",
     "investigations",
     "approval_records",
+    "executions",
 }
 # Tables where only these columns may be updated, whatever the row.
 # The column a test may name where a table has no ``updated_at``.
@@ -39,6 +40,7 @@ UPDATE_ONLY = {
     "operator_tokens": "revoked_at",
     "approvals": "consumed_at",
     "approval_records": "reason",
+    "executions": "outcome",
 }
 NO_DELETE = {
     "agent_tokens",
@@ -55,6 +57,7 @@ NO_DELETE = {
     "operator_tokens",
     "approvals",
     "approval_records",
+    "executions",
     "investigator_tenant_settings",
     "investigator_usage",
     "investigation_claims",

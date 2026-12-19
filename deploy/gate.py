@@ -108,7 +108,8 @@ asyncio.run(main())
 """
 
 
-# Run inside the API container: the executor's side of an approval (stage 6b will do the same).
+# Run inside the API container: the consume step on its own (stage 6a). Stage 6b's executor does it
+# inside one transaction with the action; its checks below go through the operator API.
 # The operator token and the approval token come from the environment, never from arguments.
 CONSUME_SCRIPT = """
 import asyncio, json, os, sys
@@ -154,6 +155,65 @@ async def main():
     finally:
         await engine.dispose()
     print(json.dumps(out))
+
+asyncio.run(main())
+"""
+
+
+# Run inside the API container: store an incident and the investigation the investigator would
+# have stored for it, so the gate can approve and execute each action. Arguments: organization,
+# application, action, target kind and ID ("-" for none, then an approver picks), and the
+# "server/tool" a gateway denial names ("-" for none). Prints the ID.
+SEED_SCRIPT = """
+import asyncio, json, sys
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+from hawkxdr.core.db.engine import create_engine, create_session_factory
+from hawkxdr.core.db.models import IncidentEvidence, IncidentItem, IncidentRecord, Investigation
+from hawkxdr.core.db.session import tenant_session
+from hawkxdr.core.settings import DatabaseSettings
+from hawkxdr.investigator import prompt
+
+async def main():
+    org, app, action, kind, target, named = sys.argv[1:7]
+    item = uuid4()
+    org, app = UUID(org), UUID(app)
+    current = prompt.load()
+    incident, investigation, seen = uuid4(), uuid4(), datetime.now(UTC)
+    engine = create_engine(DatabaseSettings())
+    try:
+        async with tenant_session(create_session_factory(engine), org) as session:
+            session.add(IncidentRecord(
+                id=incident, org_id=org, app_id=app, rule_id="repeated_gateway_denials",
+                correlation_key=f"actor:{uuid4().hex}", title="gate", severity="high",
+                active=False, first_seen=seen - timedelta(minutes=5), last_seen=seen,
+                item_count=1, tags=["owasp-llm:LLM01"], evidence_status="ready"))
+            await session.flush()
+            if named == "-":
+                evidence, fields = "event", {"event_type": "ai.input"}
+            else:
+                server, tool = named.split("/")
+                evidence = "gateway_denial"
+                fields = {"server": server, "tool": tool, "reason": "upstream_changed"}
+            session.add(IncidentItem(
+                incident_id=incident, item_id=item, org_id=org, rule_id="repeated_gateway_denials",
+                item_type=evidence, label="x", seen_at=seen))
+            await session.flush()
+            session.add(IncidentEvidence(
+                incident_id=incident, item_id=item, org_id=org, item_type=evidence,
+                status="masked", untrusted_fields=fields, mask_counts={}))
+            session.add(Investigation(
+                id=investigation, org_id=org, incident_id=incident,
+                prompt_version=current.version, prompt_sha256=current.sha256,
+                model_name="fake", model_version="1", incident_severity="high",
+                incident_item_count=1, report={"summary": "gate"}, model_action=action,
+                recommended_action=action,
+                target=None if kind == "-" else {"kind": kind, "id": target},
+                needs_human_target=kind == "-", status="completed",
+                result_code="ok", input_tokens=1, output_tokens=1))
+    finally:
+        await engine.dispose()
+    print(json.dumps({"investigation_id": str(investigation)}))
 
 asyncio.run(main())
 """
@@ -1306,6 +1366,262 @@ class Gate:
         )
         require(approved.status_code == 409, f"a stale approval got {approved.status_code}")
 
+    # --- stage 6b: execute an approval, then verify it where it is enforced -------------------
+
+    async def seed_investigation(
+        self, tenant: Tenant, action: str, kind: str = "-", target: str = "-", named: str = "-"
+    ) -> str:
+        """Store an incident and an investigation recommending ``action``; return its ID."""
+        output = await compose(
+            "exec", "-T", "api", "python", "-c", SEED_SCRIPT,
+            str(tenant.org_id), str(tenant.app_id), action, kind, target, named,
+        )  # fmt: skip
+        return str(json.loads(output.strip().splitlines()[-1])["investigation_id"])
+
+    async def new_operator(self, tenant: Tenant, name: str, role: str = "approver") -> str:
+        """Make an operator with its own token, so no check shares a rate limit; return the name."""
+        org = ["--org-id", str(tenant.org_id)]
+        made = await admin("operator-add", *org, "--name", name, "--role", role, "--actor", "gate")
+        issued = await admin(
+            "operator-token-issue", *org, "--operator-id", made["operator_id"], "--actor", "gate"
+        )
+        self.operator_tokens[name] = issued["operator_token"]
+        return name
+
+    async def approve(
+        self, who: str, investigation: str, target_id: str | None = None
+    ) -> dict[str, Any]:
+        """Approve an investigation as the named operator and return the response body."""
+        path = f"/investigations/{investigation}"
+        shown = await self.operator_call(who, "GET", path)
+        require(shown.status_code == 200, f"show answered {shown.status_code}")
+        request: dict[str, Any] = {"investigation_hash": shown.json()["investigation_hash"]}
+        if target_id is not None:
+            request["target_id"] = target_id
+        done = await self.operator_call(who, "POST", f"{path}/approve", request)
+        require(done.status_code == 200, f"approve answered {done.status_code}: {done.text[:80]}")
+        body: dict[str, Any] = done.json()
+        return body
+
+    async def execute(self, who: str, approved: dict[str, Any]) -> httpx.Response:
+        """Execute an approval as the named operator, with the approval token in the body."""
+        path = f"/approvals/{approved['approval_id']}/execute"
+        headers = {"Authorization": f"Bearer {self.operator_tokens[who]}"}
+        async with httpx.AsyncClient(base_url=API_URL, timeout=90.0) as client:
+            return await client.post(
+                f"/v1/operator{path}", headers=headers,
+                json={"approval_token": approved["approval_token"]},
+            )  # fmt: skip
+
+    async def executed(self, who: str, approved: dict[str, Any]) -> dict[str, Any]:
+        """Execute and require a verified success; return the body."""
+        response = await self.execute(who, approved)
+        require(response.status_code == 200, f"execute answered {response.status_code}")
+        body: dict[str, Any] = response.json()
+        require(body["outcome"] == "applied", f"the outcome was {body['outcome']}")
+        require(body["verify"]["state"] == "verify_passed", f"verify: {body['verify']}")
+        require(body["executed_by"]["name"] == who, "the record names another operator")
+        return body
+
+    async def agent_token_for(self, tenant: Tenant, tools: list[str]) -> tuple[str, str]:
+        """Issue an agent token for ``tools`` through the API; return its ID and the token."""
+        body = json.dumps({"tools": tools, "ttl_seconds": 600}).encode()
+        headers = tenant.signer.headers("POST", TOKEN_PATH, body)
+        async with httpx.AsyncClient(base_url=API_URL, timeout=10) as client:
+            response = await client.post(TOKEN_PATH, content=body, headers=headers)
+        require(response.status_code == 200, f"token issue answered {response.status_code}")
+        issued: dict[str, Any] = response.json()
+        return str(issued["token_id"]), str(issued["token"])
+
+    async def guard_status(self, tenant: Tenant, key_secret: Signer) -> int:
+        """Send a guard check signed with ``key_secret`` and return the status code."""
+        body = guard_body("hello")
+        headers = key_secret.headers("POST", GUARD_PATH, body)
+        async with httpx.AsyncClient(base_url=API_URL, timeout=10) as client:
+            return (await client.post(GUARD_PATH, content=body, headers=headers)).status_code
+
+    async def execute_disables_key(self) -> None:
+        """Execute disable_api_key: the real API refuses the key; a replay returns the first."""
+        a = self.tenant("A")
+        who = await self.new_operator(a, "A-exec-key")
+        made = await admin(
+            "issue-api-key", "--org-id", str(a.org_id), "--app-id", str(a.app_id),
+            "--name", "gate-6b", "--scope", "guard:check",
+        )  # fmt: skip
+        key_id = made["key_id"]
+        signer = Signer(made["api_key"], a.signer.key_id, a.signer.signing_secret)
+        require(await self.guard_status(a, signer) == 200, "the new key did not work first")
+        investigation = await self.seed_investigation(a, "disable_api_key")
+        approved = await self.approve(who, investigation, key_id)
+        done = await self.executed(who, approved)
+        require(done["replayed"] is False, "the first execution was a replay")
+        require(await self.guard_status(a, signer) == 401, "the disabled key still works")
+        again = await self.execute(who, approved)
+        require(again.status_code == 200, f"the replay answered {again.status_code}")
+        require(again.json()["execution_id"] == done["execution_id"], "the replay ran again")
+        require(again.json()["replayed"] is True, "the replay is not marked")
+        table = f"approval_id = '{approved['approval_id']}'"
+        one = await count(a.org_id, f"SELECT count(*) FROM executions WHERE {table}")  # noqa: S608
+        require(one == 1, f"{one} executions for one approval")
+        kinds = await count(
+            a.org_id,
+            "SELECT count(*) FROM approval_records WHERE kind IN ('executed','verify_passed') "  # noqa: S608
+            f"AND {table}",
+        )
+        require(kinds == 2, "the executed and verify records are not exactly one each")
+
+    async def execute_revokes_and_blocks(self) -> None:
+        """Execute revoke_agent_tokens and block_mcp_tool: the real gateway refuses both."""
+        a = self.tenant("A")
+        upstream = self.local_upstream()
+        who = await self.new_operator(a, "A-exec-mcp")
+        scope = ["gatefake__other"]
+        _, token = await self.agent_token_for(a, scope)
+        async with mcp_agent(token) as client:
+            first = await client.call_tool("gatefake__other", {"text": "x"})
+        require(not first.is_error, "the token did not work before it was revoked")
+        investigation = await self.seed_investigation(
+            a, "revoke_agent_tokens", "app_tokens", str(a.app_id)
+        )
+        await self.executed(who, await self.approve(who, investigation))
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {token}",
+        }
+        async with httpx.AsyncClient(timeout=10) as client:
+            refused = await client.post(f"{GATEWAY_URL}/mcp", json=body, headers=headers)
+        require(refused.status_code == 401, f"the revoked token got {refused.status_code}")
+
+        _, token = await self.agent_token_for(a, scope)
+        tool = await value(
+            a.org_id,
+            "SELECT id FROM mcp_tools WHERE name = 'other' AND status = 'approved' LIMIT 1",
+        )
+        require(bool(tool), "no approved tool to block")
+        investigation = await self.seed_investigation(
+            a, "block_mcp_tool", "mcp_tool", tool, "gatefake/other"
+        )
+        await self.executed(who, await self.approve(who, investigation))
+        before = len(upstream.calls)
+        async with mcp_agent(token) as client:
+            result = await client.call_tool("gatefake__other", {"text": "x"})
+        require(result.is_error, "the blocked tool was called")
+        require(len(upstream.calls) == before, "the upstream saw the blocked tool")
+
+    async def execute_enables_block_mode(self) -> None:
+        """Execute enable_guard_block_mode: after the verify wait, the real check blocks."""
+        b = self.tenant("B")
+        who = await self.new_operator(b, "B-exec-guard")
+        attack = INJECTION
+        settings = ("guard-settings-set", "--org-id", str(b.org_id), "--actor", "gate")
+
+        async def told(action: str) -> bool:
+            return bool((await self.guard(b, attack))["action"] == action)
+
+        try:
+            await admin(*settings, "--enforcement", "alert_only", "--dry-run")
+            await eventually(lambda: told("allow"), "tenant B to stop blocking")
+            investigation = await self.seed_investigation(
+                b, "enable_guard_block_mode", "org", str(b.org_id)
+            )
+            shown = await self.operator_call(who, "GET", f"/investigations/{investigation}")
+            will = shown.json()["will_change"]
+            require(
+                will["sets"] == {"enforcement": "block", "dry_run": False}, f"will_change: {will}"
+            )
+            require("kill_switch" in will["untouched"], "the kill switch is not named as untouched")
+            done = await self.executed(who, await self.approve(who, investigation))
+            require(done["result"]["changed_fields"], "nothing is recorded as changed")
+            require(await told("block"), "the guard does not block after the verification")
+        finally:
+            await admin(*settings, "--enforcement", "block", "--no-dry-run", "--no-kill-switch")
+
+    async def execute_refusals(self) -> None:
+        """Refuse a viewer and another tenant, and a changed target without burning the approval."""
+        a = self.tenant("A")
+        who = await self.new_operator(a, "A-exec-refuse")
+        viewer = await self.new_operator(a, "A-exec-viewer", "viewer")
+        other = await self.new_operator(self.tenant("B"), "B-exec-refuse")
+        await self.agent_token_for(a, ["gatefake__other"])
+        investigation = await self.seed_investigation(
+            a, "revoke_agent_tokens", "app_tokens", str(a.app_id)
+        )
+        approved = await self.approve(who, investigation)
+        refused = await self.execute(viewer, approved)
+        require(refused.status_code == 403, f"a viewer got {refused.status_code}")
+        refused = await self.execute(other, approved)
+        require(refused.status_code in (404, 409), f"another tenant got {refused.status_code}")
+        require(approved["approval_token"] not in refused.text, "the answer shows the token")
+        await self.agent_token_for(a, ["gatefake__other"])  # the target changes after approval
+        changed = await self.execute(who, approved)
+        require(changed.status_code == 409, f"a changed target got {changed.status_code}")
+        require(changed.json()["detail"] == "target_changed", f"the reason was {changed.text[:60]}")
+        where = f"approval_id = '{approved['approval_id']}'"
+        none = await count(a.org_id, f"SELECT count(*) FROM executions WHERE {where}")  # noqa: S608
+        require(none == 0, "a refused execution was recorded")
+        burned = await count(
+            a.org_id,
+            f"SELECT count(*) FROM approval_records WHERE kind = 'consumed' AND {where}",  # noqa: S608
+        )
+        require(burned == 0, "the approval was burned by a refused execution")
+
+    async def execute_failed_verify_alerts(self) -> None:
+        """Fail verification with the kill switch on: the alert arrives signed, without secrets."""
+        a = self.tenant("A")
+        receiver = self.receiver
+        require(receiver is not None, "the alert destination was not set up")
+        assert receiver is not None  # noqa: S101 - for the type checker
+        who = await self.new_operator(a, "A-exec-alert")
+        settings = ("guard-settings-set", "--org-id", str(a.org_id), "--actor", "gate")
+        os.environ[INSECURE] = "true"
+        try:
+            await compose("up", "-d", "--force-recreate", "--wait", "api")
+            await self.stack()
+            await admin(*settings, "--enforcement", "alert_only", "--kill-switch")
+            investigation = await self.seed_investigation(
+                a, "enable_guard_block_mode", "org", str(a.org_id)
+            )
+            approved = await self.approve(who, investigation)
+            response = await self.execute(who, approved)
+            require(response.status_code == 200, f"execute answered {response.status_code}")
+            body = response.json()
+            require(body["verify"]["state"] == "verify_failed", f"verify: {body['verify']}")
+            require(body["verify"]["outcome"] == "kill_switch_on", "the failure is not named")
+            require(body["alert"]["state"] == "alert_sent", f"alert: {body['alert']}")
+            sent = [
+                (h, raw) for h, raw in receiver.requests if body["execution_id"].encode() in raw
+            ]
+            require(len(sent) == 1, f"{len(sent)} alerts for the failed verification")
+            headers, raw = sent[0]
+            require(
+                signature_is_valid(self.signing_key, headers.get("x-hawkxdr-signature", ""), raw),
+                "the signature is not valid",
+            )
+            for secret in (approved["approval_token"], self.operator_tokens[who]):
+                require(secret not in raw.decode(), "a token is in the alert")
+            replay = await self.execute(who, approved)
+            require(replay.json()["replayed"] is True, "the replay is not marked")
+            changes = await count(
+                a.org_id,
+                f"SELECT count(*) FROM executions WHERE approval_id = '{approved['approval_id']}'",  # noqa: S608
+            )
+            require(changes == 1, "the failed verification ran the action again")
+        finally:
+            await self.restore_executor()
+
+    async def restore_executor(self) -> None:
+        """Put both tenants' guard settings and the API back as they were, whatever happened."""
+        os.environ.pop(INSECURE, None)
+        for name in ("A", "B"):
+            tenant = self.tenants.get(name)
+            if tenant is not None:
+                await admin(
+                    "guard-settings-set", "--org-id", str(tenant.org_id), "--actor", "gate",
+                    "--enforcement", "block", "--no-dry-run", "--no-kill-switch",
+                )  # fmt: skip
+        await compose("up", "-d", "--force-recreate", "--wait", "api")
+
     async def failed_logins(self, tenant: Tenant, account: str, reason: str, source: str) -> None:
         """Send five failed logins for ``account`` and wait until they are processed."""
         events: list[Event] = [
@@ -1432,6 +1748,28 @@ async def main() -> int:
             "approvals: other tenant refused, raised severity makes it stale",
             gate.approval_isolated_and_stale,
         ),
+        (
+            "executor: disabled API key refused by the real API; replay returns the first result",
+            gate.execute_disables_key,
+        ),
+        # Order matters: the refusals issue agent tokens, which needs an approved tool, and the
+        # revoke-and-block check ends by blocking the last one.
+        (
+            "executor: viewer and other tenant refused; changed target refused, not burned",
+            gate.execute_refusals,
+        ),
+        (
+            "executor: block mode enabled; the real guard blocks after the verify wait",
+            gate.execute_enables_block_mode,
+        ),
+        (
+            "executor: revoked token and blocked tool refused by the real gateway",
+            gate.execute_revokes_and_blocks,
+        ),
+        (
+            "executor: failed verification reaches the receiver, signed, no secrets",
+            gate.execute_failed_verify_alerts,
+        ),
     ]
     results: list[tuple[str, str]] = []
     for name, check in checks:
@@ -1458,6 +1796,11 @@ async def main() -> int:
         await gate.restore_mcp()
     except Exception as error:
         results.append(("mcp gateway restored to secure defaults", type(error).__name__))
+
+    try:
+        await gate.restore_executor()
+    except Exception as error:
+        results.append(("guard settings and API restored", type(error).__name__))
 
     width = max(len(name) for name, _ in results)
     print(f"\n{'CHECK':<{width}}  RESULT")

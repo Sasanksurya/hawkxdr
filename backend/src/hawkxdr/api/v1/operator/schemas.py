@@ -25,3 +25,11 @@ class DenyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: Annotated[str, StringConstraints(max_length=2000)] | None = None
+
+
+class ExecuteRequest(BaseModel):
+    """What an approver sends to execute: the approval token the approval issued, once."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approval_token: Annotated[str, StringConstraints(min_length=20, max_length=300)]

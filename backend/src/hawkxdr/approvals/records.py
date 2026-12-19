@@ -12,6 +12,7 @@ text). It never holds report text from a model.
 import hashlib
 import json
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -21,7 +22,11 @@ from hawkxdr.approvals.operators import VerifiedOperator
 from hawkxdr.core.db.models import ApprovalRecord
 
 SCHEMA_VERSION = 1
+# Records of an execution (stage 6b) carry more fields, so they are version 2. A version 1 record
+# hashes exactly the fields it always did.
+EXECUTION_SCHEMA_VERSION = 2
 KINDS = ("approved", "denied", "consumed")
+EXECUTION_KINDS = ("executed", "verify_passed", "verify_failed", "alert_sent", "alert_failed")
 
 
 def content_hash(fields: dict[str, object]) -> str:
@@ -49,16 +54,36 @@ def canonical_fields(row: ApprovalRecord) -> dict[str, object]:
         reason=row.reason,
         created_at=row.created_at,
         record_id=row.id,
+        execution_id=row.execution_id,
+        outcome=row.outcome,
+        detail=row.detail,
+        schema_version=row.schema_version,
     )
 
 
-def _fields(*, created_at: datetime, record_id: UUID, **values: object) -> dict[str, object]:
+def _fields(
+    *,
+    created_at: datetime,
+    record_id: UUID,
+    execution_id: UUID | None = None,
+    outcome: str | None = None,
+    detail: dict[str, Any] | None = None,
+    schema_version: int = SCHEMA_VERSION,
+    **values: object,
+) -> dict[str, object]:
     fields: dict[str, object] = {
         name: (str(value) if isinstance(value, UUID) else value) for name, value in values.items()
     }
     fields["id"] = str(record_id)
     fields["created_at"] = created_at.astimezone(UTC).isoformat()
-    fields["schema_version"] = SCHEMA_VERSION
+    fields["schema_version"] = schema_version
+    # Only when set, so a version 1 record hashes the fields it always did.
+    if execution_id is not None:
+        fields["execution_id"] = str(execution_id)
+    if outcome is not None:
+        fields["outcome"] = outcome
+    if detail is not None:
+        fields["detail"] = detail
     return fields
 
 
@@ -76,10 +101,20 @@ async def append(
     target_id: UUID | None = None,
     snapshot_sha256: str | None = None,
     reason: str | None = None,
+    execution_id: UUID | None = None,
+    outcome: str | None = None,
+    detail: dict[str, Any] | None = None,
 ) -> UUID:
-    """Add one record in the caller's transaction and return its ID."""
-    if kind not in KINDS:
+    """Add one record in the caller's transaction and return its ID.
+
+    ``execution_id``, ``outcome`` and ``detail`` are for the kinds of an execution only. ``detail``
+    holds closed codes, numbers and IDs: never text from a model or an operator.
+    """
+    if kind not in KINDS and kind not in EXECUTION_KINDS:
         raise ValueError("unknown record kind")
+    if (kind in EXECUTION_KINDS) != (execution_id is not None):
+        raise ValueError("an execution record needs an execution, and no other kind has one")
+    version = EXECUTION_SCHEMA_VERSION if kind in EXECUTION_KINDS else SCHEMA_VERSION
     record_id = uuid4()
     created_at = (await session.execute(select(func.now()))).scalar_one()
     fields = _fields(
@@ -99,6 +134,10 @@ async def append(
         snapshot_sha256=snapshot_sha256,
         investigation_hash=investigation_hash,
         reason=reason,
+        execution_id=execution_id,
+        outcome=outcome,
+        detail=detail,
+        schema_version=version,
     )
     session.add(
         ApprovalRecord(
@@ -117,7 +156,10 @@ async def append(
             snapshot_sha256=snapshot_sha256,
             investigation_hash=investigation_hash,
             reason=reason,
-            schema_version=SCHEMA_VERSION,
+            execution_id=execution_id,
+            outcome=outcome,
+            detail=detail,
+            schema_version=version,
             content_hash=content_hash(fields),
             created_at=created_at,
         )

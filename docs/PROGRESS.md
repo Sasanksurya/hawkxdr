@@ -54,7 +54,8 @@
     operator-*`), `/v1/operator/*` and `hawkxdr-operator`, single-use approval tokens with
     atomic `consume`, staleness rules, append-only approval records, four more gate checks
     (`docs/APPROVALS.md`)
-  - [ ] 6b idempotent executor and verify
+  - [x] 6b idempotent executor and verify (`hawkxdr-operator execute|status`, `POST .../execute`,
+    five more gate checks; see `docs/APPROVALS.md`)
   - [ ] 6c hash-chained audit log, pruning, actor on revocations
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
@@ -436,3 +437,29 @@ self-declared and not hash chained (6c, 7).
   `make policy` 101/101, lint and typecheck clean, `make gate` 36/36.
 - CI changes for 6a have not run on GitHub (not pushed).
 
+## Open after 6b
+
+Done in 6b: an approver executes an approval in one transaction (re-derived snapshot, consume,
+action, `executed` record), idempotently, with the verified operator as actor; verification runs
+after commit at the enforcement point and `verify_failed` alerts through the existing
+destinations. `GET` and `status` never verify or alert.
+
+- **No undo or rollback.** A wrong execution is reversed by hand (for example `guard-settings-set`).
+- **Alert crash window.** A crash between the `verify_failed` commit and the alert sends no alert
+  until an approver repeats `POST execute` (only that resumes; `GET` and `status` never do). No
+  sweeper exists for executions whose verify or alert never ran.
+- **No separate executor database role:** it runs with the API's role.
+- The verify probe covers the cache of the executor's own process. The MCP gateway has its own
+  `GUARD_SETTINGS_CACHE_SECONDS`, which must not exceed the verify wait.
+- `agent_tokens` and `api_keys` record no revoker (the `executed` record and the log carry the
+  verified operator). Admin CLI actors are still self-declared (6c, 7).
+- Verify runs inline: an `enable_guard_block_mode` request takes the cache lifetime plus the margin
+  (6 s by default).
+- Two-person rule beyond `EXECUTOR_REQUIRE_DIFFERENT_OPERATOR` (default off) is not built.
+- The gate recreates the `api` service once with the insecure-destination switch on, and again to
+  turn it off.
+
+- Measured at the end of 6b: full backend suite 1406 passed (51 new in `tests/test_executor.py`),
+  `make policy` 101/101, lint and typecheck clean, `make gate` 41/41 (the first two runs found a
+  gate seeding gap and a check order, both fixed in the gate itself).
+- CI changes for 6b have not run on GitHub (not pushed).

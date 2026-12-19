@@ -13,7 +13,7 @@ from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.process import stop_on_signals
-from hawkxdr.core.settings import AlertSettings
+from hawkxdr.core.settings import AlertSendSettings, AlertSettings
 from hawkxdr.event_bus import create_bus
 from hawkxdr.workers.registry import HandlerRegistry
 from hawkxdr.workers.runner import Worker
@@ -21,7 +21,7 @@ from hawkxdr.workers.runner import Worker
 log = structlog.get_logger(__name__)
 
 
-def transport_for(settings: AlertSettings) -> Transport:
+def transport_for(settings: AlertSendSettings) -> Transport:
     """Build the sender's transport from settings."""
     return Transport(
         allow_insecure=settings.alerts_allow_insecure_destinations,

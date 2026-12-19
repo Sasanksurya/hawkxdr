@@ -119,17 +119,29 @@ class Guard:
         identifiers = {"hawkxdr.org_id": str(org_id), "hawkxdr.app_id": str(app_id)}
         with tracing.tracer().start_as_current_span("guard.check", attributes=identifiers) as span:
             content = check.content.encode()
-            modes = await self._tenant_settings.settings(org_id)
-            if modes.kill_switch:
-                verdict = bypass(modes)
-                outcome = "bypassed"
-            else:
-                decision = await self._decide(org_id, app_id, check, len(content))
-                verdict = apply_modes(decision, modes)
-                outcome = "engine_error" if verdict.engine_error else verdict.action.value
+            verdict, outcome = await self._evaluate(org_id, app_id, check, content)
             decision_id = await self._record(org_id, app_id, check, content, verdict)
             span.set_attributes({"hawkxdr.outcome": outcome, "hawkxdr.count": len(verdict.matches)})
         return decision_id, verdict
+
+    async def evaluate(self, org_id: UUID, app_id: UUID, check: CheckInput) -> tuple[Verdict, str]:
+        """Return the verdict ``check`` would give, recording nothing.
+
+        The same settings (through the same cache), kill switch, engine, fail mode and modes as
+        ``check``, without the decision row or its outbox message. For a probe, such as the
+        executor's verify step, that must not create events.
+        """
+        return await self._evaluate(org_id, app_id, check, check.content.encode())
+
+    async def _evaluate(
+        self, org_id: UUID, app_id: UUID, check: CheckInput, content: bytes
+    ) -> tuple[Verdict, str]:
+        modes = await self._tenant_settings.settings(org_id)
+        if modes.kill_switch:
+            return bypass(modes), "bypassed"
+        decision = await self._decide(org_id, app_id, check, len(content))
+        verdict = apply_modes(decision, modes)
+        return verdict, "engine_error" if verdict.engine_error else verdict.action.value
 
     async def close(self) -> None:
         """Release the engine's connections."""

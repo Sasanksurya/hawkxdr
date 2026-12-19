@@ -308,3 +308,91 @@ def snapshot_sha256(action: Action, detail: dict[str, object]) -> str:
         {"action": action.value, "snapshot": detail}, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+# --- What executing an action changes, and the one rule for "already done" (stage 6b).
+
+
+def change_description(action: Action) -> dict[str, Any]:
+    """Return exactly what executing ``action`` sets and what it leaves alone. Fixed text.
+
+    Shown to the approver by ``show`` and stored in the ``executed`` record, so what a person
+    approved and what ran are described in the same words. ``enable_guard_block_mode`` sets
+    ``enforcement`` and ``dry_run``; it never touches ``kill_switch`` or ``fail_mode``.
+    """
+    if action is Action.REVOKE_AGENT_TOKENS:
+        return {"table": "agent_tokens", "sets": {"revoked_at": "now"}, "untouched": []}
+    if action is Action.BLOCK_MCP_TOOL:
+        return {"table": "mcp_tools", "sets": {"status": "blocked"}, "untouched": ["flagged"]}
+    if action is Action.DISABLE_API_KEY:
+        return {"table": "api_keys", "sets": {"revoked_at": "now"}, "untouched": []}
+    if action is Action.ENABLE_GUARD_BLOCK_MODE:
+        return {
+            "table": "tenant_guard_settings",
+            "sets": {"enforcement": GUARD_BLOCK_ENFORCEMENT, "dry_run": GUARD_BLOCK_DRY_RUN},
+            "untouched": ["kill_switch", "fail_mode"],
+        }
+    return {}
+
+
+GUARD_BLOCK_ENFORCEMENT = "block"
+GUARD_BLOCK_DRY_RUN = False
+
+
+class Plan(StrEnum):
+    """What the executor does, decided from the fresh snapshot."""
+
+    APPLY = "apply"
+    """The state is the approved one: perform the action."""
+    NOOP = "noop_already_reached"
+    """The action's goal is already true: write nothing to the target, still burn the approval."""
+    CHANGED = "target_changed"
+    """The state differs and the goal is not reached: refuse, and do not burn the approval."""
+
+
+def goal_reached(action: Action, approved: dict[str, Any], fresh: dict[str, object]) -> bool:
+    """Return whether the action's goal already holds in ``fresh``. Pure; the one such rule.
+
+    * ``revoke_agent_tokens``: the approved token is not active, or no token of the approved set
+      is active (a token issued after approval is not part of the set).
+    * ``block_mcp_tool``: the tool exists and is ``blocked``.
+    * ``disable_api_key``: the key is not active.
+    * ``enable_guard_block_mode``: the row exists, enforcement is ``block`` and dry run is off.
+    """
+    if action is Action.REVOKE_AGENT_TOKENS:
+        if fresh.get("kind") == TargetKind.APP_TOKENS.value:
+            was = approved.get("token_ids")
+            now = fresh.get("token_ids")
+            if not isinstance(was, list) or not isinstance(now, list):
+                return False
+            return not set(was) & set(now)
+        return fresh.get("active") is False
+    if action is Action.DISABLE_API_KEY:
+        return fresh.get("active") is False
+    if action is Action.BLOCK_MCP_TOOL:
+        tool = fresh.get("tool")
+        return isinstance(tool, list) and bool(tool) and tool[0] == "blocked"
+    if action is Action.ENABLE_GUARD_BLOCK_MODE:
+        guard = fresh.get("guard")
+        return guard == [GUARD_BLOCK_ENFORCEMENT, GUARD_BLOCK_DRY_RUN]
+    return False
+
+
+def execution_plan(
+    action: Action,
+    approved: dict[str, Any],
+    approved_sha256: str,
+    fresh: dict[str, object],
+    fresh_sha256: str,
+) -> Plan:
+    """Decide, from the fresh snapshot read under the lock, what the executor does.
+
+    The goal is checked first: a state that already is what the action would make is a no-op
+    even though its snapshot differs from the approved one. Otherwise the snapshot must be
+    exactly the approved one.
+    """
+    if goal_reached(action, approved, fresh):
+        return Plan.NOOP
+    if fresh_sha256 == approved_sha256:
+        return Plan.APPLY
+    return Plan.CHANGED
