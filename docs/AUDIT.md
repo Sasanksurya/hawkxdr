@@ -214,7 +214,7 @@ Signing-secret revocation (`app_signing_secrets`) is **not** covered and stays o
 | **A whole-chain rewrite** | anchors with a MAC, written outside the database | **Undetectable without an anchor.** With one, detected only for what the last anchor covers: **records newer than the newest anchor can be rewritten undetected**, and a later anchor then anchors the rewritten chain |
 | **A fake record inserted by a compromised API role** | reconciliation finds state inserted around the writer; the commit-time trigger refuses an unlinked record | **Not stopped.** The role can append a valid link to a fake record, with a matching approval and execution. The chain proves no change, not truth |
 | **Concurrent appends breaking `seq`** | per-organization advisory lock, `seq` from the table, primary key as backstop | the lock serializes one organization's decisions at the record |
-| **Pruning removing evidence** | `approval_records` and its chain are not prunable by anything in 6c; the runtime role has no `DELETE`; the pruning stage (6d) must keep it so | 6d |
+| **Pruning removing evidence** | neither the runtime role nor the retention role (6d, `docs/RETENTION.md`) has `DELETE` on `approval_records` or `audit_chain`; a test and a gate check | the database owner still can, and `audit-verify` shows it |
 | **Cross-tenant chain reads** | forced row-level security on `audit_chain` for the runtime role; the audit role is read-only | the audit role sees every organization by design; guard `AUDIT_DATABASE_URL` |
 | **The anchor key leaking** | its own key, held only by the `audit` service | whoever has it can forge anchors that agree with a rewritten chain |
 | **The audit service compromised** | read-only role, no master key | it can write false anchors (it holds the key) |
@@ -226,7 +226,6 @@ Signing-secret revocation (`app_signing_secrets`) is **not** covered and stays o
 - Chaining `investigations`, `approvals` state changes, and the other admin actions (guard
   settings, alert destinations, operators): still self-declared and not audited by the chain.
 - A separate investigator database role (see `docs/DECISIONS.md`, Stage 6c): kept open.
-- Pruning and retention (6d).
 - Signing-secret revocation records no revoker.
 - No periodic `audit-verify` run: only anchors are scheduled. Run `audit-verify` from a job
   of your own and alert on exit code 1.

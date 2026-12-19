@@ -59,6 +59,7 @@ from hawkxdr.mcp_gateway import tokens as agent_tokens
 from hawkxdr.mcp_gateway import upstream as mcp_upstream
 from hawkxdr.mcp_gateway.content import MAX_FILE_BYTES, InvalidToolError, ToolContent, parse_tools
 from hawkxdr.mcp_gateway.scan import Scanner
+from hawkxdr.retention import cli as retention_cli
 from hawkxdr.tenants import guard_settings, service, signing
 
 app = typer.Typer(
@@ -598,6 +599,8 @@ def ensure_partitions(
 # Stage 6c: the audit commands read only AuditSettings (no master key, no DATABASE_URL).
 app.command()(audit_cli.audit_verify)
 app.command()(audit_cli.audit_anchor)
+# Stage 6d: reads only RetentionSettings (no master key, no DATABASE_URL).
+app.command()(retention_cli.retention_run)
 
 
 ServerId = Annotated[UUID, typer.Option("--server-id", help="MCP server ID.")]

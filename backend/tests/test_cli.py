@@ -1,15 +1,19 @@
 """The admin CLI, end to end."""
 
 import asyncio
+import io
+import logging
+from contextlib import redirect_stderr
 
 import pytest
 from typer.testing import CliRunner
 
 from hawkxdr.core.db.engine import create_engine, create_session_factory
+from hawkxdr.core.logging import configure_logging
 from hawkxdr.core.settings import DatabaseSettings
 from hawkxdr.tenants import service
 from hawkxdr.tenants.cli import app
-from tests.conftest import Postgres
+from tests.conftest import Postgres, restored_logging
 
 runner = CliRunner()
 
@@ -54,6 +58,19 @@ def test_refusal_exits_nonzero(monkeypatch: pytest.MonkeyPatch, postgres: Postgr
     result = runner.invoke(app, ["create-app", "--org-id", missing, "web"])
     assert result.exit_code == 1
     assert "organization not found" in result.output
+
+
+def test_logging_is_put_back_after_a_command() -> None:
+    """Commands and servers change process-wide logging; the next test must not inherit it."""
+    root, server = logging.getLogger(), logging.getLogger("uvicorn.error")
+    level = server.level
+    stream = io.StringIO()
+    with restored_logging(), redirect_stderr(stream):
+        configure_logging()
+        server.setLevel(logging.CRITICAL)
+        assert any(getattr(h, "stream", None) is stream for h in root.handlers)
+    assert not any(getattr(h, "stream", None) is stream for h in root.handlers)
+    assert server.level == level
 
 
 def test_missing_configuration_is_named(monkeypatch: pytest.MonkeyPatch) -> None:

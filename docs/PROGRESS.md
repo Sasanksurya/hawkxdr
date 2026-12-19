@@ -49,7 +49,7 @@
   - [x] 5e `available_actions` header line from the same code as the fit check and severity
     rule (`actions.available`, `severity_allows`), prompt `investigator_v2`; v2 live not yet
     measured (`docs/INVESTIGATOR.md`, `docs/EVALS.md`)
-- [ ] 6 Approve/execute/verify/audit
+- [x] 6 Approve/execute/verify/audit
   - [x] 6a operators and approvals: org-scoped operators with roles and tokens (`hawkxdr-admin
     operator-*`), `/v1/operator/*` and `hawkxdr-operator`, single-use approval tokens with
     atomic `consume`, staleness rules, append-only approval records, four more gate checks
@@ -59,7 +59,8 @@
   - [x] 6c hash-chained audit log (`audit-verify`, anchors), who revoked on agent tokens, API keys
     and operator tokens, the evaluation of a separate investigator role (kept open), four more
     gate checks (`docs/AUDIT.md`). **Pruning moved to 6d.**
-  - [ ] 6d pruning and retention (its own database role, dry-run first)
+  - [x] 6d pruning and retention (`retention-run`, its own database role, dry run first, three
+    more gate checks; see `docs/RETENTION.md`)
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
 - [ ] 9 Scale + reliability
@@ -73,13 +74,14 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - One Redis holds nonces and the bus, without replication. `appendfsync always` costs
   throughput; revisit with load tests (9).
 - No metrics or alert on backlog or dead-letter count (9); there are no OpenTelemetry metrics.
-- `event_processing` is never pruned (9, with event retention).
+- `event_processing` is never pruned (9, with event retention). **Done in 6d.**
 - Intake has no rate limit; unauthenticated requests with a well-formed key reach Postgres.
 - Master-key rotation: the version is stored, but the server holds one key at a time.
   Rotating needs a keyring of old keys and a re-encrypt command.
 - The `maintenance` service holds owner credentials; replace with a CronJob (9).
 - A proxy that rewrites the URL path breaks signatures (9/10).
 - 6: `hawkxdr_app` can update and delete events; decide what must be append-only for audit.
+  **6d: `DELETE` removed; `UPDATE` remains.**
 - CI workflow result for this branch is unknown (not pushed).
 - A message whose processing always fails with a server-side error code is never
   dead-lettered; the worker keeps pausing on it. Alert on `worker_paused` (9).
@@ -91,7 +93,8 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 ## Open after 2a
 - Guard rows count toward `OUTBOX_INTAKE_LIMIT`: with the relay stopped, guard traffic alone
   can make `/v1/events` answer 503, while checks keep being accepted.
-- `guard_decisions` is never pruned (9). `hawkxdr_app` can update and delete it (6).
+- `guard_decisions` is never pruned (9). `hawkxdr_app` can update and delete it (6). **6d:
+  pruned by `retention-run`; the runtime role can no longer delete (it can still update).**
 - A rule's `reason` must not quote input; only review enforces that.
 - OPA reads `policies/` at start; restart it to apply a change.
 - CI changes for 2a have not run on GitHub (not pushed).
@@ -129,7 +132,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 
 ## Open after 3a
 - `correlation_signals` rows of a key that never recurs are not pruned, and incidents are
-  never pruned (9).
+  never pruned (9). **Done in 6d.**
 - Failed authentication against the platform's own API keys is not counted.
 - Nothing sends alerts from `incidents.events` yet; workers only build evidence (3c).
 - Upgrade workers before the relay: an older worker dead-letters incident messages, and an
@@ -164,6 +167,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - The image grew from 385 MB to 724 MB, and every service carries it though only workers
   mask (10). A worker uses about 250 MB.
 - Evidence is never pruned (9). Nothing outside the database role keeps it append-only (6).
+  **6d: pruned with its resolved incident.**
 - Upgrade the database before the workers: an older schema fails evidence writes.
 - CI changes for 3b have not run on GitHub (not pushed). The build downloads the spaCy
   model from GitHub.
@@ -187,7 +191,8 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - Metrics are exported only with `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`; Compose has no metrics
   backend, so the delivery counter is only visible in tests. There is no alert on `dead`
   deliveries or on dead letters (9).
-- `alert_deliveries` is never pruned (9). `hawkxdr_app` can update it.
+- `alert_deliveries` is never pruned (9). `hawkxdr_app` can update it. **6d: pruned with its
+  incident.**
 - A destination removed while an alert is retrying leaves a `claimed` row that is never sent
   or completed.
 - Evidence added by an escalation is not waited for: an escalation waits only if the incident
@@ -208,7 +213,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
   Open after 6a). The runtime role
   can still change `mcp_tools`; the append-only log is the record.
 - A tool a server stops reporting stays pinned and approved. Only `mcp-server-remove` removes it.
-- `mcp_tool_changes` is never pruned (9).
+- `mcp_tool_changes` is never pruned (9). **Done in 6d.**
 - Scans run one policy call per distinct text, 8 at a time, with `MCP_SCAN_TIMEOUT_SECONDS`
   (default 2). Not measured against large registries.
 - CI changes for 4a have not run on GitHub (not pushed).
@@ -234,7 +239,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - Revocation does not record who revoked (`agent_tokens` has no `revoked_by`; the actor is only
   logged). Connecting a server, and every other admin action, is still self-declared and not
   audited or hash chained (6). Changing a server's URL leaves no change record.
-- `agent_tokens` is never pruned (9); the cap counts only active tokens.
+- `agent_tokens` is never pruned (9); the cap counts only active tokens. **Done in 6d.**
 - The gateway speaks plain HTTP: terminate TLS in front of it (9, 10). It has no per-token
   rate limit besides the concurrency cap.
 - Existing API keys cannot issue tokens until reissued with `agent_token:issue`.
@@ -257,7 +262,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - **The `upstream_changed` event is atomic with the block; other denial events are best effort.**
   A crash or a database failure between the verdict and its event loses that event (and so
   its count toward `repeated_gateway_denials`), never a guard decision.
-- `mcp_gateway_events` is never pruned (9).
+- `mcp_gateway_events` is never pruned (9). **Done in 6d.**
 - `invalid_arguments` and a guard block on an invalid-and-injected call: the cheap check
   answers first, so such a call leaves no guard decision.
 - A guard block counts under the guard's rules (`repeated_guard_blocks`, 5 within 10 minutes
@@ -430,7 +435,8 @@ self-declared and not hash chained (6c, 7).
   Intake still has no rate limit.
 - Revoking an operator token or disabling an operator records no revoker (log line only; 6c).
 - A master-key rotation invalidates every operator and approval token (keyed hashes).
-- `operators`, `operator_tokens`, `approvals` and `approval_records` are never pruned (9).
+- `operators`, `operator_tokens`, `approvals` and `approval_records` are never pruned (9). **6d
+  prunes expired `operator_tokens`; the other three are never pruned, by design.**
 - The operator API speaks plain HTTP: terminate TLS in front (9, 10). The operator CLI refuses
   non-HTTPS except localhost.
 - Self-approval has no rule: incidents have no human creator today. Revisit with the console (7).
@@ -512,3 +518,38 @@ is 6d**, and the separate investigator role (item 3) is evaluated and **kept ope
 - CI changes for 6c have not run on GitHub (not pushed).
 - Measured before the 6c commit: 1480 backend tests passed (run in four parallel groups), policy
   101/101, lint and `mypy --strict` clean, `make gate` 45/45.
+
+## Open after 6d
+
+Done in 6d: `hawkxdr-admin retention-run` (the `retention` Compose service), a dry run unless
+`--apply --as-of --actor` (`--all` also needs `--yes-all`), as the new `hawkxdr_retention` role;
+periods are opt-in with minimum ages enforced in the settings and in the database; evidence of
+kept incidents, approvals and records is held; `retention_log` records every batch; the runtime
+role lost `DELETE` on `events`, `event_keys`, `event_processing` and `guard_decisions`
+(`docs/RETENTION.md`).
+
+- **Upgrade needs one new variable and one new role.** Set `HAWKXDR_RETENTION_PASSWORD` in
+  `deploy/.env`, run `make roles`, then `make up`; Compose will not start without it.
+- **No scheduler.** Run `retention-run` from a job of your own.
+- **Decided incidents, and the raw rows behind them, are kept for ever**, unmasked. Unresolved
+  incidents and unprocessed rows are never pruned and pile up until someone acts on them.
+- **A stolen retention password can delete everything past the minimum ages**, whatever longer
+  periods are configured, and can write false `retention_log` rows.
+- **`retention_log` is not tamper-proof** (not chained or anchored).
+- **Periods are platform-wide**, not per organization. Rows are deleted; partitions are not
+  dropped, so disk space is reused but not returned.
+- **Not covered:** usage counters, API keys, signing secrets, guard settings history, alert
+  destinations, operators, Redis dead letters, backups, logs and traces.
+- **The approver/executor role split is not built** (9).
+- **Not measured with large tables.** Batch size and timeouts are defaults, not tuned.
+- **Test order, fixed in 6d:** a CLI test left logging pointed at a closed stream
+  (`test_audit.py` then `test_evidence.py` failed), and a test's uvicorn server left its logger
+  muted (`test_executor.py` then `test_api.py` failed). `tests/conftest.py` now restores logging
+  after every test.
+- CI changes for 6d have not run on GitHub (not pushed).
+- `tests/test_pipeline.py::test_transient_failure_is_retried_with_growing_delays` failed once on a
+  Redis command that passed its 2 s client timeout, and passed in the next two full runs. The
+  path is unchanged by 6d; cause not found.
+- Measured before the 6d commit: 1555 backend tests passed in one process (`make test`, 12 min)
+  and again with the test files in reverse order, policy 101/101, lint and `mypy --strict` clean,
+  `make gate` 48/48.

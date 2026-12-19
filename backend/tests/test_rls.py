@@ -16,8 +16,11 @@ from tests.conftest import Postgres, Tenant
 
 # Tables that hold no tenant data: one platform-wide counter, with no ID in it.
 PLATFORM_TABLES = {"investigator_global_usage"}
+# Tables the runtime role has no access to at all: the retention role writes them
+# (stage 6d, ``tests/test_retention.py``).
+NO_APP_ACCESS = {"retention_log"}
 # Derived from the models, so a new table is covered (or fails) automatically.
-TABLES = sorted(set(Base.metadata.tables) - PLATFORM_TABLES)
+TABLES = sorted(set(Base.metadata.tables) - PLATFORM_TABLES - NO_APP_ACCESS)
 # What the runtime role may not do at all, so that history cannot be rewritten or
 # settings removed without a record of it.
 NO_UPDATE = {
@@ -45,6 +48,11 @@ UPDATE_ONLY = {
     "audit_chain": "link_hash",
 }
 NO_DELETE = {
+    # Deleted only by the retention role (stage 6d).
+    "events",
+    "event_keys",
+    "event_processing",
+    "guard_decisions",
     "agent_tokens",
     "mcp_tool_changes",
     "mcp_gateway_events",
@@ -243,7 +251,7 @@ async def test_every_table_forces_rls(engine: AsyncEngine) -> None:
         tables = rows.all()
     assert [name for name, forced, _ in tables if not forced] == []
     assert sorted(name for name, _, partition in tables if not partition) == sorted(
-        [*TABLES, *PLATFORM_TABLES]
+        [*TABLES, *PLATFORM_TABLES, *NO_APP_ACCESS]
     )
 
 

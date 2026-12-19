@@ -5,6 +5,7 @@ tests exercise the real owner and runtime roles.
 """
 
 import asyncio
+import logging
 import os
 import re
 import secrets
@@ -21,6 +22,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import redis
+import structlog
 import typer.core
 from sqlalchemy import NullPool, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -105,6 +107,7 @@ class Postgres:
     app_password: str = field(repr=False)
     relay_password: str = field(repr=False)
     audit_password: str = field(repr=False)
+    retention_password: str = field(repr=False)
 
     def url(self, role: str, password: str, database: str = DATABASE) -> str:
         return f"postgresql+asyncpg://{role}:{password}@{self.host}:{self.port}/{database}"
@@ -120,6 +123,10 @@ class Postgres:
     @property
     def audit_url(self) -> str:
         return self.url("hawkxdr_audit", self.audit_password)
+
+    @property
+    def retention_url(self) -> str:
+        return self.url("hawkxdr_retention", self.retention_password)
 
     @property
     def owner_url(self) -> str:
@@ -222,6 +229,57 @@ def plain_cli(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(name, value)
 
 
+def _added_by_pytest(handler: logging.Handler) -> bool:
+    return type(handler).__module__.startswith("_pytest")
+
+
+def _named_loggers() -> list[logging.Logger]:
+    found = logging.Logger.manager.loggerDict.values()
+    return [logger for logger in found if isinstance(logger, logging.Logger)]
+
+
+@contextmanager
+def restored_logging() -> Iterator[None]:
+    """Put logging back as it was once the block ends.
+
+    Code under test reconfigures the process-wide loggers, and the next test would inherit it:
+
+    - a CLI command or service entry point calls ``configure_logging``, which points the root
+      logger at the stderr of the moment, a captured stream that is closed afterwards. A later
+      log line then fails with a "Logging error" report that prints the whole record;
+    - a uvicorn server started with a ``log_level`` leaves its loggers at that level, so their
+      later warnings are dropped.
+    """
+    root = logging.getLogger()
+    root_handlers = [h for h in root.handlers if not _added_by_pytest(h)]
+    root_level = root.level
+    loggers = [
+        (logger, logger.level, logger.disabled, logger.propagate, logger.handlers[:])
+        for logger in _named_loggers()
+    ]
+    configured, config = structlog.is_configured(), structlog.get_config()
+    try:
+        yield
+    finally:
+        # pytest swaps its own handlers for each phase of a test, so those are left alone.
+        root.handlers = [h for h in root.handlers if _added_by_pytest(h)] + root_handlers
+        root.setLevel(root_level)
+        for logger, level, disabled, propagate, handlers in loggers:
+            logger.setLevel(level)
+            logger.disabled, logger.propagate, logger.handlers = disabled, propagate, handlers
+        if configured:
+            structlog.configure(**config)
+        else:
+            structlog.reset_defaults()
+
+
+@pytest.fixture(autouse=True)
+def logging_restored() -> Iterator[None]:
+    """Restore logging after every test, so tests pass in any order."""
+    with restored_logging():
+        yield
+
+
 @pytest.fixture(scope="session")
 def postgres() -> Iterator[Postgres]:
     with postgres_server() as (server, _):
@@ -231,7 +289,7 @@ def postgres() -> Iterator[Postgres]:
 @contextmanager
 def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, DockerContainer]]:
     """Run a migrated Postgres of its own, held to ``cpus`` CPUs if given."""
-    superuser, owner, app, relay, audit = (secrets.token_hex(16) for _ in range(5))
+    superuser, owner, app, relay, audit, retention = (secrets.token_hex(16) for _ in range(6))
     container = (
         DockerContainer("postgres:16")
         .with_env("POSTGRES_PASSWORD", superuser)
@@ -240,6 +298,7 @@ def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, Docke
         .with_env("HAWKXDR_APP_PASSWORD", app)
         .with_env("HAWKXDR_RELAY_PASSWORD", relay)
         .with_env("HAWKXDR_AUDIT_PASSWORD", audit)
+        .with_env("HAWKXDR_RETENTION_PASSWORD", retention)
         .with_volume_mapping(str(INIT_SCRIPT), "/docker-entrypoint-initdb.d/init-roles.sh", "ro")
         .with_exposed_ports(5432)
         # The temporary server used during init logs this too, and testcontainers 4.15
@@ -257,6 +316,7 @@ def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, Docke
             app_password=app,
             relay_password=relay,
             audit_password=audit,
+            retention_password=retention,
         )
         # The temporary server has no TCP listener, so a login means the real one is up.
         wait_until_ready(lambda: asyncio.run(_log_in(server.owner_url)))
@@ -357,7 +417,9 @@ async def scratch_database(postgres: Postgres) -> AsyncIterator[str]:
         async with superuser.begin() as connection:
             await connection.execute(text("ALTER SCHEMA public OWNER TO hawkxdr_owner"))
             await connection.execute(
-                text("GRANT USAGE ON SCHEMA public TO hawkxdr_app, hawkxdr_audit")
+                text(
+                    "GRANT USAGE ON SCHEMA public TO hawkxdr_app, hawkxdr_audit, hawkxdr_retention"
+                )
             )
         await superuser.dispose()
         yield database

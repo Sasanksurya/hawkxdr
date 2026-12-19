@@ -372,6 +372,73 @@ class AuditSettings(LoggingSettings):
         return bytes.fromhex(self.audit_anchor_key.get_secret_value())
 
 
+# The youngest a row may be and still be pruned, in days. The database holds the retention role
+# to the same numbers (migration 0018); a test compares them.
+RETENTION_MIN_EVENT_DAYS = 7
+RETENTION_MIN_INCIDENT_DAYS = 30
+RETENTION_MIN_TOKEN_DAYS = 7
+RETENTION_MIN_TOOL_CHANGE_DAYS = 90
+RETENTION_MAX_DAYS = 36_500
+
+
+class RetentionSettings(LoggingSettings):
+    """``retention-run``: the retention role's database access and the periods. Nothing else.
+
+    No master key and no ``DATABASE_URL``; ``RETENTION_DATABASE_URL`` is given to no other
+    service (a gate check reads the other services' environments). A period that is not set
+    keeps that data for ever: nothing is deleted by default.
+    """
+
+    retention_database_url: SecretStr = Field(min_length=1)
+    """The ``hawkxdr_retention`` role."""
+    retention_event_days: int | None = Field(
+        default=None, ge=RETENTION_MIN_EVENT_DAYS, le=RETENTION_MAX_DAYS
+    )
+    """Events, guard decisions, gateway denials, processing records and pending signals."""
+    retention_event_key_days: int | None = Field(
+        default=None, ge=RETENTION_MIN_EVENT_DAYS, le=RETENTION_MAX_DAYS
+    )
+    """Idempotency keys. Empty means as long as events; never shorter."""
+    retention_incident_days: int | None = Field(
+        default=None, ge=RETENTION_MIN_INCIDENT_DAYS, le=RETENTION_MAX_DAYS
+    )
+    """Resolved incidents, from the day they were resolved."""
+    retention_token_days: int | None = Field(
+        default=None, ge=RETENTION_MIN_TOKEN_DAYS, le=RETENTION_MAX_DAYS
+    )
+    """Agent and operator tokens, from the day they expired."""
+    retention_tool_change_days: int | None = Field(
+        default=None, ge=RETENTION_MIN_TOOL_CHANGE_DAYS, le=RETENTION_MAX_DAYS
+    )
+    """The MCP tool change log."""
+    retention_batch_size: int = Field(default=1000, ge=1, le=10_000)
+    """Rows deleted in one transaction."""
+    retention_lock_timeout_ms: int = Field(default=1000, ge=10, le=60_000)
+    """How long a statement waits for a lock before the batch is given up."""
+    retention_statement_timeout_ms: int = Field(default=30_000, ge=100, le=600_000)
+    """The longest one statement may run, and so hold its locks."""
+
+    @model_validator(mode="after")
+    def _keys_outlive_events(self) -> Self:
+        keys, events = self.retention_event_key_days, self.retention_event_days
+        if keys is not None and (events is None or keys < events):
+            raise ValueError(
+                "RETENTION_EVENT_KEY_DAYS needs RETENTION_EVENT_DAYS and must not be shorter"
+            )
+        return self
+
+    @property
+    def periods(self) -> dict[str, int | None]:
+        """The period of each category, in days; ``None`` keeps the data for ever."""
+        return {
+            "events": self.retention_event_days,
+            "event_keys": self.retention_event_key_days or self.retention_event_days,
+            "incidents": self.retention_incident_days,
+            "tokens": self.retention_token_days,
+            "tool_changes": self.retention_tool_change_days,
+        }
+
+
 EVIDENCE_WAIT_HARD_MAX_SECONDS = 60.0
 """No setting can make an alert wait longer than this for its evidence."""
 
