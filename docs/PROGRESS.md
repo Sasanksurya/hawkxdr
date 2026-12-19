@@ -50,6 +50,12 @@
     rule (`actions.available`, `severity_allows`), prompt `investigator_v2`; v2 live not yet
     measured (`docs/INVESTIGATOR.md`, `docs/EVALS.md`)
 - [ ] 6 Approve/execute/verify/audit
+  - [x] 6a operators and approvals: org-scoped operators with roles and tokens (`hawkxdr-admin
+    operator-*`), `/v1/operator/*` and `hawkxdr-operator`, single-use approval tokens with
+    atomic `consume`, staleness rules, append-only approval records, four more gate checks
+    (`docs/APPROVALS.md`)
+  - [ ] 6b idempotent executor and verify
+  - [ ] 6c hash-chained audit log, pruning, actor on revocations
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
 - [ ] 9 Scale + reliability
@@ -193,7 +199,9 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
   encodings. A clean scan is not a review. Approval is a human decision.
 - A scan that cannot run (OPA down) flags new or changed content `scan_failed` (fail closed) but
   leaves unchanged tools as they were; `mcp-sync` and `mcp-rescan` then exit 1.
-- Approvals and blocks are self-declared (`--actor`) and not hash chained (6). The runtime role
+- Approvals and blocks are self-declared (`--actor`) and not hash chained (6). This is about `mcp-approve`
+  and `mcp-block`: **still open after 6a**; investigation approvals use verified operators (see
+  Open after 6a). The runtime role
   can still change `mcp_tools`; the append-only log is the record.
 - A tool a server stops reporting stays pinned and approved. Only `mcp-server-remove` removes it.
 - `mcp_tool_changes` is never pruned (9).
@@ -395,3 +403,36 @@ Resolved from 5c: "no live number exists yet" (one run, `openai/gpt-oss-120b`, `
 - The prompt now holds a numbered rule list renumbered from v1 (2 became the `available_actions`
   rule); v1 is kept unchanged.
 - CI changes for 5e have not run on GitHub (not pushed).
+
+## Open after 6a
+
+Fixed in 6a: **investigation approvals and denials record a verified operator** (token-proven,
+org-scoped, with a role), never a self-declared name. The other `--actor` items stay open: the
+admin CLI (including `operator-add`, `operator-token-issue`, `mcp-approve`, `mcp-block`,
+`guard-settings-set`, `investigator-set`, `alerts-*`, `incidents-ack/resolve`) is still
+self-declared and not hash chained (6c, 7).
+
+- **Nothing executes an approval.** `consume` is built and tested, with no caller: the executor
+  and verify are 6b. 6b must re-derive the snapshot (`service.current_snapshot`), pass its hash, and
+  decide whether to act after a severity rise (consume does not check staleness).
+- **A forged `investigations` row by a compromised API role** that names a valid action with a
+  fitting target is indistinguishable from a real one. Signing or chaining investigation rows is 6c.
+  The API role can also insert an approval row it knows the hash of; a separate executor role (6b)
+  and the chain (6c) are the answer.
+- **A prompt release makes every pending investigation `stale_prompt`** until it is investigated
+  again. Nothing re-investigates old incidents automatically (5b).
+- **The failed-login limit is per direct peer address.** All operators behind one proxy share an
+  address and one attacker can lock them out for a minute at a time; a trusted-proxy setting is 9/10.
+  Intake still has no rate limit.
+- Revoking an operator token or disabling an operator records no revoker (log line only; 6c).
+- A master-key rotation invalidates every operator and approval token (keyed hashes).
+- `operators`, `operator_tokens`, `approvals` and `approval_records` are never pruned (9).
+- The operator API speaks plain HTTP: terminate TLS in front (9, 10). The operator CLI refuses
+  non-HTTPS except localhost.
+- Self-approval has no rule: incidents have no human creator today. Revisit with the console (7).
+- The first `make gate` run right after `make up` timed out on the MCP gateway restart (45 s
+  Compose wait) and failed the eight MCP checks; the second run passed 36 of 36. Not caused by 6a.
+- Measured at the end of 6a: full backend suite 1347 passed (64 new in `tests/test_approvals.py`),
+  `make policy` 101/101, lint and typecheck clean, `make gate` 36/36.
+- CI changes for 6a have not run on GitHub (not pushed).
+

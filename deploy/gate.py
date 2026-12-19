@@ -108,6 +108,57 @@ asyncio.run(main())
 """
 
 
+# Run inside the API container: the executor's side of an approval (stage 6b will do the same).
+# The operator token and the approval token come from the environment, never from arguments.
+CONSUME_SCRIPT = """
+import asyncio, json, os, sys
+from uuid import UUID
+from hawkxdr.approvals import operators, service
+from hawkxdr.approvals.errors import ApprovalRefused
+from hawkxdr.approvals.tokens import TokenHasher
+from hawkxdr.core.db.engine import create_engine, create_session_factory
+from hawkxdr.core.settings import CryptoSettings, DatabaseSettings
+from hawkxdr.investigator.actions import Target, TargetKind
+from hawkxdr.investigator.schema import Action
+
+async def attempt(factory, hasher, who, raw, investigation, action, target, digest):
+    operator = await operators.authenticate(factory, hasher, os.environ[who])
+    if operator is None:
+        return "unauthenticated"
+    try:
+        await service.consume(factory, hasher, operator, raw, investigation_id=investigation,
+                              action=action, target=target, snapshot_sha256=digest)
+    except ApprovalRefused as refused:
+        return refused.code
+    return "ok"
+
+async def main():
+    investigation, key = UUID(sys.argv[1]), UUID(sys.argv[2])
+    raw = os.environ["GATE_APPROVAL_TOKEN"]
+    engine = create_engine(DatabaseSettings())
+    try:
+        factory = create_session_factory(engine)
+        hasher = TokenHasher(CryptoSettings().master_key)
+        org = UUID(sys.argv[3])
+        action, target = Action.DISABLE_API_KEY, Target(TargetKind.API_KEY, key)
+        _, digest = await service.current_snapshot(factory, org, action, target)
+        args = (investigation, action, target, digest)
+        out = {
+            "viewer": await attempt(factory, hasher, "GATE_VIEWER_TOKEN", raw, *args),
+            "wrong_snapshot": await attempt(
+                factory, hasher, "GATE_APPROVER_TOKEN", raw, investigation, action, target, "0" * 64
+            ),
+            "first": await attempt(factory, hasher, "GATE_APPROVER_TOKEN", raw, *args),
+            "replay": await attempt(factory, hasher, "GATE_APPROVER_TOKEN", raw, *args),
+        }
+    finally:
+        await engine.dispose()
+    print(json.dumps(out))
+
+asyncio.run(main())
+"""
+
+
 class Failed(Exception):
     """A check did not hold. The message must never contain a credential."""
 
@@ -347,6 +398,10 @@ class Gate:
     upstream: FakeMcpUpstream | None = None
     agent_token: str = field(default="", repr=False)
     agent_token_id: str = ""
+    operator_tokens: dict[str, str] = field(default_factory=dict, repr=False)
+    investigation_id: str = ""
+    approval_token: str = field(default="", repr=False)
+    key_id: str = ""
     marker: str = field(default_factory=lambda: f"gate-{uuid4().hex[:12]}")
 
     def tenant(self, name: str) -> Tenant:
@@ -1115,6 +1170,142 @@ class Gate:
         stored = f"SELECT count(*) FROM investigations WHERE incident_id = '{incident}' AND target IS NULL AND recommended_action = 'escalate_to_human'"  # noqa: S608,E501
         require(await count(b.org_id, stored) == 1, "the bounded result is not stored")
 
+    async def operator_call(
+        self, who: str, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        """Call the operator API with the named operator's token."""
+        headers = {"Authorization": f"Bearer {self.operator_tokens[who]}"}
+        async with httpx.AsyncClient(base_url=API_URL, timeout=15.0) as client:
+            return await client.request(method, f"/v1/operator{path}", headers=headers, json=body)
+
+    async def operators_ready(self) -> None:
+        """Check that the admin CLI issues operator tokens, stored only as keyed hashes."""
+        a, b = self.tenant("A"), self.tenant("B")
+        for tenant, name, role in ((a, "A-approver", "approver"), (a, "A-viewer", "viewer"),
+                                   (b, "B-approver", "approver")):  # fmt: skip
+            org = ["--org-id", str(tenant.org_id)]
+            made = await admin(
+                "operator-add", *org, "--name", name, "--role", role, "--actor", "gate"
+            )
+            issued = await admin(
+                "operator-token-issue",
+                *org,
+                "--operator-id",
+                made["operator_id"],
+                "--actor",
+                "gate",
+            )
+            self.operator_tokens[name] = issued["operator_token"]
+        for tenant, name in ((a, "A-approver"), (a, "A-viewer"), (b, "B-approver")):
+            raw = self.operator_tokens[name]
+            secret = raw.rsplit("_", 1)[1]
+            require(raw.startswith("hxo_"), "the token has no kind prefix")
+            rows = await count(tenant.org_id, "SELECT count(*) FROM operator_tokens")
+            require(rows >= 1, "no token was stored")
+            plain = hashlib.sha256(raw.encode()).hexdigest()
+            leak = (
+                "SELECT count(*) FROM operator_tokens t WHERE t.token_hash = '" + plain + "' "  # noqa: S608
+                "OR row_to_json(t)::text LIKE '%" + secret + "%'"
+            )
+            require(await count(tenant.org_id, leak) == 0, "a token or its plain hash is stored")
+
+    async def approval_decided_by_roles(self) -> None:
+        """Check that a viewer cannot approve, an approver can, and the token is shown once."""
+        a = self.tenant("A")
+        where = "FROM investigations WHERE recommended_action = 'disable_api_key'"
+        self.investigation_id = await value(
+            a.org_id, f"SELECT id {where} ORDER BY created_at LIMIT 1"
+        )
+        self.key_id = await value(
+            a.org_id,
+            f"SELECT id FROM api_keys WHERE app_id = '{a.app_id}' AND name = 'gate' LIMIT 1",  # noqa: S608
+        )
+        require(bool(self.investigation_id) and bool(self.key_id), "no investigation to approve")
+        path = f"/investigations/{self.investigation_id}"
+        shown = await self.operator_call("A-viewer", "GET", path)
+        require(shown.status_code == 200, f"a viewer could not read ({shown.status_code})")
+        body = shown.json()
+        require(body["reason_code"] == "approvable", f"not approvable: {body['reason_code']}")
+        require(self.key_id in [c["id"] for c in body["candidates"]], "the key is not a candidate")
+        request = {"investigation_hash": body["investigation_hash"], "target_id": self.key_id}
+        refused = await self.operator_call("A-viewer", "POST", f"{path}/approve", request)
+        require(refused.status_code == 403, f"a viewer got {refused.status_code}")
+        free_text = {**request, "target_id": FAKE_TARGET}
+        refused = await self.operator_call("A-approver", "POST", f"{path}/approve", free_text)
+        require(
+            refused.status_code == 422,
+            f"a picked target outside the list got {refused.status_code}",
+        )
+        done = await self.operator_call("A-approver", "POST", f"{path}/approve", request)
+        require(done.status_code == 200, f"the approver got {done.status_code}")
+        self.approval_token = done.json()["approval_token"]
+        require(self.approval_token.startswith("hxp_"), "the approval token has no prefix")
+        require(done.headers.get("cache-control") == "no-store", "the token response is cacheable")
+        again = await self.operator_call("A-approver", "POST", f"{path}/approve", request)
+        require(again.status_code == 409, f"a second approval got {again.status_code}")
+        secret = self.approval_token.rsplit("_", 1)[1]
+        stored = (
+            "SELECT count(*) FROM approvals a WHERE row_to_json(a)::text LIKE '%" + secret + "%'"  # noqa: S608
+        )
+        require(await count(a.org_id, stored) == 0, "the approval token is stored")
+        require(await count(a.org_id, "SELECT count(*) FROM approvals WHERE state = 'active'") == 1,
+                "not exactly one live approval")  # fmt: skip
+        records = "SELECT count(*) FROM approval_records WHERE kind = 'approved' AND operator_name = 'A-approver'"  # noqa: E501
+        require(
+            await count(a.org_id, records) == 1, "the approval record names no verified operator"
+        )
+
+    async def approval_single_use(self) -> None:
+        """Check that the approval token works once, and only for an approver."""
+        a = self.tenant("A")
+        output = await compose(
+            "exec", "-T",
+            "-e", f"GATE_APPROVAL_TOKEN={self.approval_token}",
+            "-e", f"GATE_APPROVER_TOKEN={self.operator_tokens['A-approver']}",
+            "-e", f"GATE_VIEWER_TOKEN={self.operator_tokens['A-viewer']}",
+            "api", "python", "-c", CONSUME_SCRIPT,
+            self.investigation_id, self.key_id, str(a.org_id),
+        )  # fmt: skip
+        result = json.loads(output.strip().splitlines()[-1])
+        require(result["viewer"] == "refused", f"a viewer's consume gave {result['viewer']}")
+        require(result["wrong_snapshot"] == "refused", "a wrong snapshot was accepted")
+        require(result["first"] == "ok", f"the first consume gave {result['first']}")
+        require(result["replay"] == "refused", f"the replay gave {result['replay']}")
+        consumed = "SELECT count(*) FROM approval_records WHERE kind = 'consumed' AND operator_name = 'A-approver'"  # noqa: E501
+        require(
+            await count(a.org_id, consumed) == 1, "the consumption has no record of its operator"
+        )
+
+    async def approval_isolated_and_stale(self) -> None:
+        """Check tenant isolation and that a raised severity makes an investigation unapprovable."""
+        a = self.tenant("A")
+        path = f"/investigations/{self.investigation_id}"
+        other = await self.operator_call("B-approver", "GET", path)
+        require(other.status_code == 404, f"tenant B read A's investigation ({other.status_code})")
+        listing = await self.operator_call("B-approver", "GET", "/approvals/pending")
+        require(self.investigation_id not in listing.text, "B's pending list shows A's")
+        body = {"investigation_hash": "0" * 64}
+        refused = await self.operator_call("B-approver", "POST", f"{path}/approve", body)
+        require(refused.status_code == 404, f"tenant B approved A's ({refused.status_code})")
+        incident = await value(
+            a.org_id,
+            f"SELECT incident_id FROM investigations WHERE id = '{self.investigation_id}'",  # noqa: S608
+        )  # noqa: E501, RUF100
+        await value(
+            a.org_id,
+            f"UPDATE incidents SET severity = 'critical' WHERE id = '{incident}' RETURNING id",  # noqa: S608
+        )  # noqa: E501, RUF100
+        shown = await self.operator_call("A-approver", "GET", path)
+        code = shown.json()["reason_code"]
+        require(code == "stale_severity", f"after escalation the reason was {code}")
+        approved = await self.operator_call(
+            "A-approver",
+            "POST",
+            f"{path}/approve",
+            {"investigation_hash": shown.json()["investigation_hash"]},
+        )
+        require(approved.status_code == 409, f"a stale approval got {approved.status_code}")
+
     async def failed_logins(self, tenant: Tenant, account: str, reason: str, source: str) -> None:
         """Send five failed logins for ``account`` and wait until they are processed."""
         events: list[Event] = [
@@ -1231,6 +1422,16 @@ async def main() -> int:
             gate.investigator_off,
         ),
         ("investigator: obeyed injection still bounded by code rules", gate.injection_bounded),
+        ("approvals: operator tokens issued, stored only as keyed hashes", gate.operators_ready),
+        (
+            "approvals: viewer refused, approver approves, token shown once",
+            gate.approval_decided_by_roles,
+        ),
+        ("approvals: token single use, approver only, snapshot bound", gate.approval_single_use),
+        (
+            "approvals: other tenant refused, raised severity makes it stale",
+            gate.approval_isolated_and_stale,
+        ),
     ]
     results: list[tuple[str, str]] = []
     for name, check in checks:

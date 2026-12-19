@@ -35,6 +35,8 @@ from hawkxdr.core.db.models import (
     AlertDelivery,
     AlertDestination,
     ApiKey,
+    Approval,
+    ApprovalRecord,
     CorrelationSignal,
     Event,
     EventKey,
@@ -52,6 +54,8 @@ from hawkxdr.core.db.models import (
     McpServer,
     McpTool,
     McpToolChange,
+    Operator,
+    OperatorToken,
     OutboxMessage,
     TenantGuardSettingsRecord,
 )
@@ -503,8 +507,10 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 mask_counts={},
             )
         )
+        investigation_id, operator_id = uuid4(), uuid4()
         session.add(
             Investigation(
+                id=investigation_id,
                 org_id=org_id,
                 incident_id=incident_id,
                 prompt_version="seed",
@@ -518,6 +524,55 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 result_code="seed",
                 input_tokens=0,
                 output_tokens=0,
+            )
+        )
+        session.add(
+            Operator(id=operator_id, org_id=org_id, name="seed", role="viewer", created_by="seed")
+        )
+        await session.flush()
+        session.add(
+            OperatorToken(
+                org_id=org_id,
+                operator_id=operator_id,
+                token_prefix="seed",
+                token_hash=uuid4().hex + uuid4().hex,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                created_by="seed",
+            )
+        )
+        approval_id = uuid4()
+        session.add(
+            Approval(
+                id=approval_id,
+                org_id=org_id,
+                investigation_id=investigation_id,
+                incident_id=incident_id,
+                action="enable_guard_block_mode",
+                target_kind="org",
+                target_id=org_id,
+                snapshot={},
+                snapshot_sha256="0" * 64,
+                token_prefix="seed",
+                token_hash=uuid4().hex + uuid4().hex,
+                operator_id=operator_id,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                state="revoked",
+            )
+        )
+        await session.flush()
+        session.add(
+            ApprovalRecord(
+                org_id=org_id,
+                kind="denied",
+                operator_id=operator_id,
+                operator_name="seed",
+                operator_role="viewer",
+                investigation_id=investigation_id,
+                incident_id=incident_id,
+                action="enable_guard_block_mode",
+                investigation_hash="0" * 64,
+                schema_version=1,
+                content_hash="0" * 64,
             )
         )
         session.add(InvestigatorTenantSettings(org_id=org_id))

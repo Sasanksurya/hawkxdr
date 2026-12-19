@@ -191,8 +191,36 @@ class AgentTokenSettings(_EnvSettings):
         return self
 
 
+class OperatorSettings(_EnvSettings):
+    """Lifetimes of operator and approval tokens, and the operator API's rate limits."""
+
+    operator_token_default_ttl_seconds: int = Field(default=28_800, ge=60, le=2_592_000)
+    # A request for a longer life is refused, not shortened.
+    operator_token_max_ttl_seconds: int = Field(default=604_800, ge=60, le=2_592_000)
+    approval_token_default_ttl_seconds: int = Field(default=600, ge=30, le=86_400)
+    approval_token_max_ttl_seconds: int = Field(default=3600, ge=30, le=86_400)
+    # Per operator token and minute: reads (list, show) and decisions (approve, deny).
+    operator_rate_reads_per_minute: int = Field(default=120, ge=1, le=100_000)
+    operator_rate_decisions_per_minute: int = Field(default=10, ge=1, le=100_000)
+    # Failed operator authentications per minute from one direct peer address.
+    operator_rate_failed_auth_per_minute: int = Field(default=20, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def _defaults_within_max(self) -> Self:
+        if self.operator_token_default_ttl_seconds > self.operator_token_max_ttl_seconds:
+            raise ValueError("OPERATOR_TOKEN_DEFAULT_TTL_SECONDS must not exceed the maximum")
+        if self.approval_token_default_ttl_seconds > self.approval_token_max_ttl_seconds:
+            raise ValueError("APPROVAL_TOKEN_DEFAULT_TTL_SECONDS must not exceed the maximum")
+        return self
+
+
 class ApiSettings(
-    DatabaseSettings, CryptoSettings, EventBusSettings, GuardSettings, AgentTokenSettings
+    DatabaseSettings,
+    CryptoSettings,
+    EventBusSettings,
+    GuardSettings,
+    AgentTokenSettings,
+    OperatorSettings,
 ):
     """Settings for the HTTP API process."""
 
