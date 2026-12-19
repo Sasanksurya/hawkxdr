@@ -19,6 +19,8 @@ Action                    Target
 ========================  ==============================================================
 """
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -26,9 +28,16 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.core.db.engine import SessionFactory
-from hawkxdr.core.db.models import AgentToken, McpServer, McpTool
+from hawkxdr.core.db.models import (
+    AgentToken,
+    ApiKey,
+    McpServer,
+    McpTool,
+    TenantGuardSettingsRecord,
+)
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.guard.base import Enforcement
 from hawkxdr.investigator.context import Facts
@@ -43,6 +52,8 @@ class TargetKind(StrEnum):
     APP_TOKENS = "app_tokens"
     MCP_TOOL = "mcp_tool"
     ORG = "org"
+    API_KEY = "api_key"
+    """Never derived by ``fit``: a person picks it from :func:`candidates` (approvals, 6a)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,3 +212,99 @@ async def available(factory: SessionFactory, facts: Facts) -> tuple[Action, ...]
         if severity_allows(facts, action) and (await fit(factory, facts, action)).fits:
             chosen.append(action)
     return tuple(chosen)
+
+
+# --- Candidates and snapshots, for approvals (stage 6a). Same file as ``fit``: one source of
+# truth for what a target is and what state it is in.
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """One thing a person may pick for an action whose target code cannot choose."""
+
+    kind: TargetKind
+    id: UUID
+    label: str
+    """An administrator-chosen name: still untrusted text."""
+
+
+async def candidates(
+    factory: SessionFactory, facts: Facts, action: Action
+) -> tuple[Candidate, ...]:
+    """Return what a person may choose from for ``action``; empty if the action needs no choice.
+
+    Only ``disable_api_key`` has candidates: the active API keys of the incident's own
+    application, never a key of another application or organization.
+    """
+    if action is not Action.DISABLE_API_KEY or facts.app_id is None:
+        return ()
+    async with tenant_session(factory, facts.org_id) as session:
+        rows = await session.execute(
+            select(ApiKey.id, ApiKey.name)
+            .where(
+                ApiKey.app_id == facts.app_id,
+                ApiKey.revoked_at.is_(None),
+                (ApiKey.expires_at.is_(None)) | (ApiKey.expires_at > func.now()),
+            )
+            .order_by(ApiKey.created_at, ApiKey.id)
+            .limit(50)
+        )
+        return tuple(Candidate(TargetKind.API_KEY, key_id, name) for key_id, name in rows)
+
+
+async def snapshot_for(session: AsyncSession, target: Target) -> dict[str, object]:
+    """Read the live state a target's approval is bound to, on the database's clock.
+
+    Approval stores this; the executor (6b) calls it again and consume needs the same hash.
+    For ``app_tokens`` it is the exact set of active token IDs. A token that was added, revoked
+    or expired in between changes the set, and so the hash.
+    """
+    detail: dict[str, object] = {"kind": target.kind.value, "id": str(target.id)}
+    if target.kind is TargetKind.APP_TOKENS:
+        ids = await session.scalars(
+            select(AgentToken.id).where(
+                AgentToken.app_id == target.id,
+                AgentToken.revoked_at.is_(None),
+                AgentToken.expires_at > func.now(),
+            )
+        )
+        detail["token_ids"] = sorted(str(item) for item in ids)
+    elif target.kind is TargetKind.AGENT_TOKEN:
+        found = await session.scalar(
+            select(AgentToken.id).where(
+                AgentToken.id == target.id,
+                AgentToken.revoked_at.is_(None),
+                AgentToken.expires_at > func.now(),
+            )
+        )
+        detail["active"] = found is not None
+    elif target.kind is TargetKind.MCP_TOOL:
+        row = (
+            await session.execute(
+                select(McpTool.status, McpTool.description_hash, McpTool.schema_hash).where(
+                    McpTool.id == target.id
+                )
+            )
+        ).first()
+        detail["tool"] = None if row is None else list(row)
+    elif target.kind is TargetKind.ORG:
+        guard = await session.get(TenantGuardSettingsRecord, target.id)
+        detail["guard"] = None if guard is None else [guard.enforcement, guard.dry_run]
+    else:
+        found = await session.scalar(
+            select(ApiKey.id).where(
+                ApiKey.id == target.id,
+                ApiKey.revoked_at.is_(None),
+                (ApiKey.expires_at.is_(None)) | (ApiKey.expires_at > func.now()),
+            )
+        )
+        detail["active"] = found is not None
+    return detail
+
+
+def snapshot_sha256(action: Action, detail: dict[str, object]) -> str:
+    """Return the hash an approval is bound to: the action and the snapshot, canonically."""
+    text = json.dumps(
+        {"action": action.value, "snapshot": detail}, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(text.encode()).hexdigest()

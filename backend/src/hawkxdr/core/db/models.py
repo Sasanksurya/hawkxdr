@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -550,6 +551,7 @@ class Investigation(UuidPrimaryKey, Base):
             "incident_severity",
             name="uq_investigations_key",
         ),
+        UniqueConstraint("org_id", "id"),
         Index(None, "org_id", "incident_id"),
         {"comment": "AI investigator results. Report text is untrusted model output."},
     )
@@ -634,3 +636,148 @@ class InvestigationClaim(Timestamps, Base):
     incident_severity: Mapped[str] = mapped_column(String(8), primary_key=True)
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     lease_until: Mapped[datetime]
+
+
+class Operator(UuidPrimaryKey, Base):
+    """A person who may read or decide approvals. The role never changes."""
+
+    __tablename__ = "operators"
+    __table_args__ = (
+        UniqueConstraint("org_id", "id"),
+        Index(
+            "uq_operators_active_name",
+            "org_id",
+            "name",
+            unique=True,
+            postgresql_where=text("disabled_at IS NULL"),
+        ),
+        {"comment": "People who may read or decide approvals. The role never changes."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    name: Mapped[str] = mapped_column(String(100))
+    role: Mapped[str] = mapped_column(String(8))
+    created_by: Mapped[str] = mapped_column(String(200))
+    """The admin's self-declared name: the admin CLI has no verified identity."""
+    disabled_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class OperatorToken(UuidPrimaryKey, Base):
+    """An operator's credential. Only a keyed hash is stored."""
+
+    __tablename__ = "operator_tokens"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "operator_id"], ["operators.org_id", "operators.id"]),
+        UniqueConstraint("token_hash"),
+        Index(None, "org_id", "operator_id"),
+        {"comment": "Operator tokens. Only a keyed hash is stored. Rows are never deleted."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    operator_id: Mapped[UUID]
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime | None]
+    created_by: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Approval(UuidPrimaryKey, Base):
+    """A single-use approval token bound to one investigation, action and target."""
+
+    __tablename__ = "approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "investigation_id"], ["investigations.org_id", "investigations.id"]
+        ),
+        ForeignKeyConstraint(["org_id", "operator_id"], ["operators.org_id", "operators.id"]),
+        UniqueConstraint("org_id", "id"),
+        UniqueConstraint("token_hash"),
+        Index(
+            "uq_approvals_active",
+            "org_id",
+            "investigation_id",
+            unique=True,
+            postgresql_where=text("state = 'active'"),
+        ),
+        Index(None, "org_id", "investigation_id"),
+        {
+            "comment": (
+                "Single-use approval tokens, each bound to one investigation, action and target."
+            )
+        },
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    investigation_id: Mapped[UUID]
+    incident_id: Mapped[UUID]
+    action: Mapped[str] = mapped_column(String(32))
+    target_kind: Mapped[str] = mapped_column(String(16))
+    target_id: Mapped[UUID]
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64))
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    operator_id: Mapped[UUID]
+    issued_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    expires_at: Mapped[datetime]
+    state: Mapped[str] = mapped_column(String(8), server_default=text("'active'"))
+    consumed_at: Mapped[datetime | None]
+    consumed_by: Mapped[UUID | None]
+
+
+class ApprovalRecord(UuidPrimaryKey, Base):
+    """An approval, denial or consumption. Append-only; the reason is untrusted text."""
+
+    __tablename__ = "approval_records"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "operator_id"], ["operators.org_id", "operators.id"]),
+        ForeignKeyConstraint(
+            ["org_id", "investigation_id"], ["investigations.org_id", "investigations.id"]
+        ),
+        ForeignKeyConstraint(["org_id", "approval_id"], ["approvals.org_id", "approvals.id"]),
+        Index(
+            "uq_approval_records_denied",
+            "org_id",
+            "investigation_id",
+            unique=True,
+            postgresql_where=text("kind = 'denied'"),
+        ),
+        Index(
+            "uq_approval_records_once",
+            "org_id",
+            "approval_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("approval_id IS NOT NULL"),
+        ),
+        Index(None, "org_id", "investigation_id"),
+        {
+            "comment": (
+                "Append-only approval, denial and consumption records. Reason is untrusted text."
+            )
+        },
+    )
+
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    org_id: Mapped[UUID] = _org_fk()
+    kind: Mapped[str] = mapped_column(String(8))
+    operator_id: Mapped[UUID]
+    operator_name: Mapped[str] = mapped_column(String(100))
+    operator_role: Mapped[str] = mapped_column(String(8))
+    investigation_id: Mapped[UUID]
+    incident_id: Mapped[UUID]
+    approval_id: Mapped[UUID | None]
+    action: Mapped[str] = mapped_column(String(32))
+    target_kind: Mapped[str | None] = mapped_column(String(16))
+    target_id: Mapped[UUID | None]
+    snapshot_sha256: Mapped[str | None] = mapped_column(String(64))
+    investigation_hash: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str | None] = mapped_column(Text)
+    """Untrusted text from the operator. Never instructions."""
+    schema_version: Mapped[int] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

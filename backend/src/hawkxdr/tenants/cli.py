@@ -24,6 +24,8 @@ from hawkxdr.alerts import payload as alert_payload
 from hawkxdr.alerts.pseudonyms import Pseudonymizer
 from hawkxdr.alerts.sender import Sender
 from hawkxdr.alerts.ssrf import DestinationRefused, Transport
+from hawkxdr.approvals import operators
+from hawkxdr.approvals.tokens import TokenHasher
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.partitions import MONTHS_AHEAD
@@ -39,6 +41,7 @@ from hawkxdr.core.settings import (
     McpScanSettings,
     McpUpstreamSettings,
     MigrationSettings,
+    OperatorSettings,
 )
 from hawkxdr.event_bus import BusUnavailableError, EventBus, create_bus
 from hawkxdr.guard.base import Enforcement, FailMode, Severity, TenantGuardSettings
@@ -831,4 +834,80 @@ def agent_token_revoke(
 ) -> None:
     """Revoke an agent token. It stops working on its next use."""
     _run(lambda f: agent_tokens.revoke(f, org_id, token_id, actor))
+    typer.echo(f"revoked: {token_id}")
+
+
+OperatorId = Annotated[UUID, typer.Option("--operator-id", help="Operator ID.")]
+
+
+@app.command()
+def operator_add(
+    org_id: OrgId,
+    name: Annotated[str, typer.Option("--name", help="Operator name (letters, digits, ._@+-).")],
+    role: Annotated[operators.Role, typer.Option("--role", help="viewer reads; approver decides.")],
+    actor: Actor,
+) -> None:
+    """Add an operator. The role cannot change later: add another and disable this one."""
+    typer.echo(f"operator_id: {_run(lambda f: operators.create(f, org_id, name, role, actor))}")
+
+
+@app.command()
+def operator_list(org_id: OrgId) -> None:
+    """List operators, one JSON object per line."""
+    for row in _run(lambda f: operators.list_operators(f, org_id)):
+        typer.echo(json.dumps(row))
+
+
+@app.command()
+def operator_disable(org_id: OrgId, operator_id: OperatorId, actor: Actor) -> None:
+    """Disable an operator. Their tokens stop working at once."""
+    _run(lambda f: operators.disable(f, org_id, operator_id, actor))
+    typer.echo(f"disabled: {operator_id}")
+
+
+@app.command()
+def operator_token_issue(
+    org_id: OrgId,
+    operator_id: OperatorId,
+    actor: Actor,
+    ttl_seconds: Annotated[int | None, typer.Option("--ttl-seconds", min=1)] = None,
+) -> None:
+    """Issue an operator token. It is shown once and only a keyed hash is stored."""
+    hasher = TokenHasher(_settings(CryptoSettings).master_key)
+    limits = _settings(OperatorSettings)
+    issued = _run(
+        lambda f: operators.issue_token(
+            f,
+            hasher,
+            org_id,
+            operator_id,
+            actor,
+            ttl_seconds=ttl_seconds,
+            default_ttl_seconds=limits.operator_token_default_ttl_seconds,
+            max_ttl_seconds=limits.operator_token_max_ttl_seconds,
+        )
+    )
+    typer.echo(f"token_id: {issued.token_id}")
+    typer.echo(f"expires_at: {issued.expires_at.isoformat()}")
+    typer.echo(f"operator_token: {issued.raw}")
+    typer.echo("Store this token now. It cannot be shown again.", err=True)
+
+
+@app.command()
+def operator_token_list(
+    org_id: OrgId, operator_id: Annotated[UUID | None, typer.Option("--operator-id")] = None
+) -> None:
+    """List operator tokens, one JSON object per line: prefix and state, never a token."""
+    for row in _run(lambda f: operators.list_tokens(f, org_id, operator_id)):
+        typer.echo(json.dumps(row))
+
+
+@app.command()
+def operator_token_revoke(
+    org_id: OrgId,
+    token_id: Annotated[UUID, typer.Option("--token-id", help="Operator token ID.")],
+    actor: Actor,
+) -> None:
+    """Revoke an operator token. It stops working on its next use."""
+    _run(lambda f: operators.revoke_token(f, org_id, token_id, actor))
     typer.echo(f"revoked: {token_id}")

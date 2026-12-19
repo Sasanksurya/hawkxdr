@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from hawkxdr.approvals.tokens import TokenHasher
 from hawkxdr.core import tracing
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
@@ -33,6 +34,7 @@ class Resources:
     backlog_gate: BacklogGate
     outbox_gate: BacklogGate
     guard: Guard
+    token_hasher: TokenHasher
 
     @classmethod
     def create(cls, settings: ApiSettings) -> "Resources":
@@ -66,6 +68,7 @@ class Resources:
                 sessions,
                 settings.guard_max_content_bytes,
             ),
+            token_hasher=TokenHasher(settings.master_key),
         )
 
     async def close(self) -> None:
