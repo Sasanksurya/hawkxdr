@@ -66,7 +66,12 @@ async def world(
     built = await build_world(factory, postgres, opa_url, tenant, fake)
     async with tenant_session(factory, tenant.org_id) as session:
         # The seed row of make_tenant is an active token: leave only the test's own.
-        await session.execute(text("UPDATE agent_tokens SET revoked_at = now()"))
+        await session.execute(
+            text(
+                "UPDATE agent_tokens SET revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)'"
+            )
+        )
     yield built
     await built.close()
 
@@ -279,7 +284,10 @@ async def test_the_runtime_role_can_only_set_revoked_and_last_used(world: World)
     issued = await world.issue("echo")
     async with tenant_session(world.factory, world.tenant.org_id) as session:
         done = await session.execute(
-            text("UPDATE agent_tokens SET last_used_at = now(), revoked_at = now() WHERE id = :i"),
+            text(
+                "UPDATE agent_tokens SET last_used_at = now(), revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)' WHERE id = :i"
+            ),
             {"i": issued.token_id},
         )
         assert done.rowcount == 1  # type: ignore[attr-defined]

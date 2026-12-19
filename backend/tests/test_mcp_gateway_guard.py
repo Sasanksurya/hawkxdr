@@ -58,7 +58,12 @@ async def world(
     built = await build_world(factory, postgres, opa_url, tenant, fake)
     async with tenant_session(factory, tenant.org_id) as session:
         # The seed row of make_tenant is an active token: leave only the test's own.
-        await session.execute(text("UPDATE agent_tokens SET revoked_at = now()"))
+        await session.execute(
+            text(
+                "UPDATE agent_tokens SET revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)'"
+            )
+        )
     yield built
     await built.close()
 

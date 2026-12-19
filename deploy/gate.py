@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,6 +38,8 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from starlette.applications import Starlette
 from starlette.routing import Route
 
+from hawkxdr.approvals import records
+from hawkxdr.audit import hashing
 from hawkxdr_sdk import Event, HawkXDRClient, Signer
 
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("docker-compose.yml"))]
@@ -241,6 +244,67 @@ async def compose(*args: str) -> str:
         last = err.decode(errors="replace").strip().splitlines()[-1:]
         raise Failed(f"`docker compose {' '.join(args[:4])}` failed: {' '.join(last)}")
     return out.decode()
+
+
+UUID_COLUMNS = (
+    "id", "org_id", "operator_id", "investigation_id", "incident_id", "approval_id", "target_id",
+    "execution_id",
+)  # fmt: skip
+
+
+def edit_record(record_id: str, name: str, content_hash: str | None = None) -> str:
+    """Return SQL that sets a record's operator name (and hash). Values are made by the gate."""
+    sets = f"operator_name = '{name}'"
+    if content_hash is not None:
+        sets += f", content_hash = '{content_hash}'"
+    return f"UPDATE approval_records SET {sets} WHERE id = '{record_id}'"  # noqa: S608
+
+
+def record_column(record_id: str, column: str) -> str:
+    """Return SQL that reads one column of a record."""
+    return f"SELECT {column} FROM approval_records WHERE id = '{record_id}'"  # noqa: S608
+
+
+def record_from(row: dict[str, Any]) -> Any:
+    """Rebuild a record from ``row_to_json``, so ``records`` hashes it as the code does."""
+    values = dict(row)
+    for name in UUID_COLUMNS:
+        values[name] = None if values[name] is None else UUID(values[name])
+    values["created_at"] = datetime.fromisoformat(values["created_at"])
+    return SimpleNamespace(**values)
+
+
+async def compose_raw(*args: str, data: str | None = None) -> tuple[int, str, str]:
+    """Run a Compose command and return its exit code, stdout and stderr (never raises on exit)."""
+    process = await asyncio.create_subprocess_exec(
+        *COMPOSE, *args,
+        stdin=asyncio.subprocess.PIPE if data is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    async with asyncio.timeout(WAIT_SECONDS):
+        out, err = await process.communicate(None if data is None else data.encode())
+    return process.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+async def superuser(sql: str) -> str:
+    """Run SQL as the database superuser (a writer with no limits, which the chain must not trust).
+
+    Every value interpolated into these statements is a UUID, a hash or a number made here.
+    """
+    output = await compose(
+        "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "hawkxdr",
+        "-qtAX", "-v", "ON_ERROR_STOP=1", "-c", sql,
+    )  # fmt: skip
+    return output.strip()
+
+
+async def audit_verify(*args: str, data: str | None = None) -> tuple[int, dict[str, Any]]:
+    """Run ``audit-verify`` in the audit container and return its exit code and JSON report."""
+    code, out, err = await compose_raw(
+        "exec", "-T", "audit", "hawkxdr-admin", "audit-verify", *args, data=data
+    )
+    require(code in (0, 1), f"audit-verify failed to run (exit {code}): {err[-200:]}")
+    return code, json.loads(out)
 
 
 async def admin(*args: str) -> dict[str, str]:
@@ -463,6 +527,7 @@ class Gate:
     approval_token: str = field(default="", repr=False)
     key_id: str = ""
     marker: str = field(default_factory=lambda: f"gate-{uuid4().hex[:12]}")
+    anchor_log: str = ""
 
     def tenant(self, name: str) -> Tenant:
         """Return a tenant made by the setup check."""
@@ -647,6 +712,149 @@ class Gate:
         )
         require(self.receiver.path not in listing, "the destination list shows the URL path")
         require(self.signing_key not in listing, "the destination list shows the key")
+
+    # --- stage 6c: the audit chain, anchors, secrets kept apart, and who revoked ------------------
+
+    async def audit_chain_and_anchors(self) -> None:
+        """Check that every record is chained, the chain verifies, and an anchor matches it."""
+        orgs = [self.tenant("A").org_id, self.tenant("B").org_id]
+        for org in orgs:
+            code, report = await audit_verify("--org-id", str(org))
+            require(code == 0 and report["ok"], f"the chain of {org} does not verify: {report}")
+            records = await count(org, "SELECT count(*) FROM approval_records")
+            links = await count(org, "SELECT count(*) FROM audit_chain")
+            require(records == links >= 3, f"{records} records but {links} links")
+            require(report["orgs"][0]["chain_length"] == links, "the report disagrees")
+        code, _, err = await compose_raw("exec", "-T", "audit", "hawkxdr-admin", "audit-anchor")
+        require(code == 0, "audit-anchor failed")
+        lines = [line for line in err.splitlines() if '"event": "audit_anchor"' in line]
+        require(all(any(str(o) in line for line in lines) for o in orgs), "an anchor is missing")
+        self.anchor_log = "\n".join(lines)
+        for org in orgs:
+            code, report = await audit_verify(
+                "--org-id", str(org), "--anchors", "-", data=self.anchor_log
+            )
+            require(code == 0 and report["orgs"][0]["anchors_checked"] >= 1, "anchor not checked")
+        running = await compose("ps", "--format", "json", "audit")
+        require(
+            '"State":"running"' in running.replace(" ", ""), "the anchor service is not running"
+        )
+
+    async def audit_tampering_found(self) -> None:
+        """Check that an edit is found at its seq, and a whole-chain rewrite only by the anchor."""
+        org = self.tenant("B").org_id
+        first = await superuser(
+            "SELECT r.id || '|' || c.seq FROM audit_chain c JOIN approval_records r "  # noqa: S608
+            f"ON r.org_id = c.org_id AND r.id = c.record_id WHERE c.org_id = '{org}' "
+            "ORDER BY c.seq LIMIT 1"
+        )
+        record_id, seq = first.split("|")
+        name = await superuser(record_column(record_id, "operator_name"))
+        saved_links = await superuser(
+            "SELECT string_agg(seq || ',' || prev_hash || ',' || link_hash, ';' ORDER BY seq) "  # noqa: S608
+            f"FROM audit_chain WHERE org_id = '{org}'"
+        )
+        saved_hash = await superuser(record_column(record_id, "content_hash"))
+        try:
+            # 1. An edited record is found, at its place in the chain.
+            await superuser(edit_record(record_id, name + "x"))
+            code, report = await audit_verify("--org-id", str(org))
+            broken = report["orgs"][0]["first_break"]
+            require(code == 1 and broken is not None, "an edited record was not found")
+            require(broken["kind"] == "changed_record" and str(broken["seq"]) == seq, f"{broken}")
+            await superuser(edit_record(record_id, name))
+            code, _ = await audit_verify("--org-id", str(org))
+            require(code == 0, "the chain does not verify again after the edit is undone")
+
+            # 2. A writer who edits the record and recomputes every link leaves a chain that
+            # verifies inside the database. Only the anchor, taken earlier, notices.
+            as_json = await superuser(
+                f"SELECT row_to_json(t) FROM approval_records t WHERE id = '{record_id}'"  # noqa: S608
+            )
+            row = json.loads(as_json)
+            require(
+                records.content_hash(records.canonical_fields(record_from(row)))
+                == row["content_hash"],
+                "the gate cannot reproduce a record's hash",
+            )
+            row["operator_name"] = name + "x"
+            new_hash = records.content_hash(records.canonical_fields(record_from(row)))
+            await superuser(edit_record(record_id, name + "x", new_hash))
+            await self.rechain(org)
+            code, report = await audit_verify("--org-id", str(org))
+            require(
+                code == 0 and report["ok"], "a consistent rewrite should verify without anchors"
+            )
+            code, report = await audit_verify(
+                "--org-id", str(org), "--anchors", "-", data=self.anchor_log
+            )
+            require(code == 1, "the anchor did not notice the rewritten chain")
+            kinds = [finding["kind"] for finding in report["orgs"][0]["findings"]]
+            require(kinds == ["anchor_mismatch"], f"unexpected findings {kinds}")
+        finally:
+            # Always put the organization's rows back exactly as they were.
+            await superuser(edit_record(record_id, name, saved_hash))
+            for item in saved_links.split(";"):
+                at, prev, link = item.split(",")
+                await superuser(
+                    f"UPDATE audit_chain SET prev_hash = '{prev}', link_hash = '{link}' "  # noqa: S608
+                    f"WHERE org_id = '{org}' AND seq = {int(at)}"
+                )
+        code, _ = await audit_verify("--org-id", str(org), "--anchors", "-", data=self.anchor_log)
+        require(code == 0, "the chain did not verify after the gate restored it")
+
+    async def rechain(self, org: UUID) -> None:
+        """Recompute every link of an organization from the stored content hashes."""
+        rows = await superuser(
+            "SELECT c.seq || ',' || c.record_id || ',' || r.content_hash "  # noqa: S608
+            "FROM audit_chain c JOIN approval_records r "
+            f"ON r.org_id = c.org_id AND r.id = c.record_id WHERE c.org_id = '{org}' ORDER BY c.seq"
+        )
+        prev = hashing.genesis_hash(org)
+        for line in rows.splitlines():
+            at, record_id, content_hash = line.split(",")
+            link = hashing.link_hash(org, int(at), prev, UUID(record_id), content_hash)
+            await superuser(
+                f"UPDATE audit_chain SET prev_hash = '{prev}', link_hash = '{link}' "  # noqa: S608
+                f"WHERE org_id = '{org}' AND seq = {int(at)}"
+            )
+            prev = link
+
+    async def audit_secrets_stay_with_the_audit_service(self) -> None:
+        """Check that no other service sees the audit database URL or the anchor key."""
+        names = ("AUDIT_DATABASE_URL", "AUDIT_ANCHOR_KEY")
+        script = f"import os; print(','.join(n for n in {names!r} if n in os.environ))"
+        for service in ("api", "relay", "worker", "alerts", "investigator", "mcp-gateway"):
+            found = (await compose("exec", "-T", service, "python", "-c", script)).strip()
+            require(found == "", f"the {service} service has {found} in its environment")
+        # The audit service has both, and neither the master key nor the runtime database URL.
+        mine = (await compose("exec", "-T", "audit", "python", "-c", script)).strip()
+        require(mine == ",".join(names), "the audit service lacks its own variables")
+        other = "('HAWKXDR_MASTER_KEY', 'DATABASE_URL', 'MIGRATION_DATABASE_URL')"
+        script = f"import os; print(','.join(n for n in {other} if n in os.environ))"
+        found = (await compose("exec", "-T", "audit", "python", "-c", script)).strip()
+        require(found == "", f"the audit service has {found} in its environment")
+
+    async def revokers_are_recorded(self) -> None:
+        """Check that a revocation names who made it and a typed name is never called verified."""
+        a = self.tenant("A")
+        key = await value(
+            a.org_id,
+            "SELECT revoked_by FROM api_keys WHERE name = 'gate-6b' "
+            "AND revoked_at IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+        )
+        require(key.startswith("operator:A-exec-key (") and key.endswith(")"), f"key: {key!r}")
+        typed = await value(
+            a.org_id,
+            f"SELECT revoked_by FROM agent_tokens WHERE id = '{self.agent_token_id}'",  # noqa: S608
+        )
+        require(typed == "cli:gate (self-declared)", f"token: {typed!r}")
+        for table in ("api_keys", "agent_tokens", "operator_tokens"):
+            none = await count(
+                a.org_id,
+                f"SELECT count(*) FROM {table} WHERE revoked_at IS NOT NULL AND revoked_by IS NULL",  # noqa: S608
+            )
+            require(none == 0, f"{table} has a revocation with no revoker")
 
     async def restore_alerts(self) -> None:
         """Turn the insecure-destination switch off again and stop the receiver."""
@@ -1769,6 +1977,22 @@ async def main() -> int:
         (
             "executor: failed verification reaches the receiver, signed, no secrets",
             gate.execute_failed_verify_alerts,
+        ),
+        (
+            "audit: every record chained, chains verify, anchors written and match",
+            gate.audit_chain_and_anchors,
+        ),
+        (
+            "audit: an edit is found at its seq; a whole-chain rewrite only by the anchor",
+            gate.audit_tampering_found,
+        ),
+        (
+            "audit: the API and other services have neither the audit URL nor the anchor key",
+            gate.audit_secrets_stay_with_the_audit_service,
+        ),
+        (
+            "audit: revocations name a verified operator or a self-declared CLI actor",
+            gate.revokers_are_recorded,
         ),
     ]
     results: list[tuple[str, str]] = []

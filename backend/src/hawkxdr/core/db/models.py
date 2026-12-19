@@ -100,6 +100,8 @@ class ApiKey(UuidPrimaryKey, Timestamps, Base):
     last_used_at: Mapped[datetime | None]
     expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
+    revoked_by: Mapped[str | None] = mapped_column(String(300))
+    """Who revoked it: ``operator:...`` (verified), ``cli:... (self-declared)`` or legacy."""
 
 
 class AppSigningSecret(Timestamps, Base):
@@ -531,6 +533,8 @@ class AgentToken(UuidPrimaryKey, Base):
     """``<server>__<tool>`` pairs."""
     expires_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None]
+    revoked_by: Mapped[str | None] = mapped_column(String(300))
+    """Who revoked it: ``operator:...`` (verified), ``cli:... (self-declared)`` or legacy."""
     last_used_at: Mapped[datetime | None]
     created_by: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -680,6 +684,8 @@ class OperatorToken(UuidPrimaryKey, Base):
     token_hash: Mapped[str] = mapped_column(String(64))
     expires_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None]
+    revoked_by: Mapped[str | None] = mapped_column(String(300))
+    """Who revoked it: ``operator:...`` (verified), ``cli:... (self-declared)`` or legacy."""
     last_used_at: Mapped[datetime | None]
     created_by: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -740,6 +746,7 @@ class ApprovalRecord(UuidPrimaryKey, Base):
         ),
         ForeignKeyConstraint(["org_id", "approval_id"], ["approvals.org_id", "approvals.id"]),
         ForeignKeyConstraint(["org_id", "execution_id"], ["executions.org_id", "executions.id"]),
+        UniqueConstraint("org_id", "id"),
         Index(
             "uq_approval_records_verify",
             "org_id",
@@ -831,4 +838,28 @@ class Execution(UuidPrimaryKey, Base):
     result: Mapped[dict[str, Any]] = mapped_column(JSONB)
     """Closed codes and counts: what was set, what was left alone, how many rows changed."""
     operator_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AuditChain(Base):
+    """One link of an organization's hash chain over its approval records (stage 6c).
+
+    Append-only. Written only by ``audit.chain.append_link``, in the transaction of the record it
+    covers, under the organization's chain lock, so ``seq`` has no gaps.
+    """
+
+    __tablename__ = "audit_chain"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "record_id"], ["approval_records.org_id", "approval_records.id"]
+        ),
+        UniqueConstraint("org_id", "record_id"),
+        {"comment": "Hash chain over approval_records, one chain per organization. Append-only."},
+    )
+
+    org_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    record_id: Mapped[UUID]
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    link_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

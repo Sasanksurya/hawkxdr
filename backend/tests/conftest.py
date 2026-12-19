@@ -28,6 +28,8 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import HttpWaitStrategy, LogMessageWaitStrategy
 
 from hawkxdr.api.app import create_app
+from hawkxdr.approvals import records
+from hawkxdr.approvals.operators import Role, VerifiedOperator
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory, create_engine, create_session_factory
 from hawkxdr.core.db.models import (
@@ -36,7 +38,6 @@ from hawkxdr.core.db.models import (
     AlertDestination,
     ApiKey,
     Approval,
-    ApprovalRecord,
     CorrelationSignal,
     Event,
     EventKey,
@@ -103,6 +104,7 @@ class Postgres:
     owner_password: str = field(repr=False)
     app_password: str = field(repr=False)
     relay_password: str = field(repr=False)
+    audit_password: str = field(repr=False)
 
     def url(self, role: str, password: str, database: str = DATABASE) -> str:
         return f"postgresql+asyncpg://{role}:{password}@{self.host}:{self.port}/{database}"
@@ -114,6 +116,10 @@ class Postgres:
     @property
     def relay_url(self) -> str:
         return self.url("hawkxdr_relay", self.relay_password)
+
+    @property
+    def audit_url(self) -> str:
+        return self.url("hawkxdr_audit", self.audit_password)
 
     @property
     def owner_url(self) -> str:
@@ -225,7 +231,7 @@ def postgres() -> Iterator[Postgres]:
 @contextmanager
 def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, DockerContainer]]:
     """Run a migrated Postgres of its own, held to ``cpus`` CPUs if given."""
-    superuser, owner, app, relay = (secrets.token_hex(16) for _ in range(4))
+    superuser, owner, app, relay, audit = (secrets.token_hex(16) for _ in range(5))
     container = (
         DockerContainer("postgres:16")
         .with_env("POSTGRES_PASSWORD", superuser)
@@ -233,6 +239,7 @@ def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, Docke
         .with_env("HAWKXDR_OWNER_PASSWORD", owner)
         .with_env("HAWKXDR_APP_PASSWORD", app)
         .with_env("HAWKXDR_RELAY_PASSWORD", relay)
+        .with_env("HAWKXDR_AUDIT_PASSWORD", audit)
         .with_volume_mapping(str(INIT_SCRIPT), "/docker-entrypoint-initdb.d/init-roles.sh", "ro")
         .with_exposed_ports(5432)
         # The temporary server used during init logs this too, and testcontainers 4.15
@@ -249,6 +256,7 @@ def postgres_server(cpus: float | None = None) -> Iterator[tuple[Postgres, Docke
             owner_password=owner,
             app_password=app,
             relay_password=relay,
+            audit_password=audit,
         )
         # The temporary server has no TCP listener, so a login means the real one is up.
         wait_until_ready(lambda: asyncio.run(_log_in(server.owner_url)))
@@ -348,7 +356,9 @@ async def scratch_database(postgres: Postgres) -> AsyncIterator[str]:
         )
         async with superuser.begin() as connection:
             await connection.execute(text("ALTER SCHEMA public OWNER TO hawkxdr_owner"))
-            await connection.execute(text("GRANT USAGE ON SCHEMA public TO hawkxdr_app"))
+            await connection.execute(
+                text("GRANT USAGE ON SCHEMA public TO hawkxdr_app, hawkxdr_audit")
+            )
         await superuser.dispose()
         yield database
     finally:
@@ -561,8 +571,10 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
             )
         )
         await session.flush()
+        execution_id = uuid4()
         session.add(
             Execution(
+                id=execution_id,
                 org_id=org_id,
                 approval_id=approval_id,
                 investigation_id=investigation_id,
@@ -577,21 +589,39 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
                 operator_id=operator_id,
             )
         )
-        session.add(
-            ApprovalRecord(
-                org_id=org_id,
-                kind="denied",
-                operator_id=operator_id,
-                operator_name="seed",
-                operator_role="viewer",
+        # Records go through the one writer, so every tenant has a chained record of each kind
+        # that reconciles with its approval and execution.
+        seed_operator = VerifiedOperator(
+            operator_id=operator_id,
+            org_id=org_id,
+            name="seed",
+            role=Role.VIEWER,
+            token_id=uuid4(),
+        )
+        await session.flush()
+
+        async def seed_record(
+            kind: str, approval: UUID | None = None, execution: UUID | None = None
+        ) -> None:
+            await records.append(
+                session,
+                kind=kind,
+                operator=seed_operator,
                 investigation_id=investigation_id,
                 incident_id=incident_id,
                 action="enable_guard_block_mode",
                 investigation_hash="0" * 64,
-                schema_version=1,
-                content_hash="0" * 64,
+                approval_id=approval,
+                execution_id=execution,
+                outcome=None if execution is None else "applied",
+                target_kind=None if approval is None else "org",
+                target_id=None if approval is None else org_id,
+                snapshot_sha256=None if approval is None else "0" * 64,
             )
-        )
+
+        await seed_record("denied")
+        await seed_record("approved", approval=approval_id)
+        await seed_record("executed", approval=approval_id, execution=execution_id)
         session.add(InvestigatorTenantSettings(org_id=org_id))
         session.add(
             InvestigatorUsage(

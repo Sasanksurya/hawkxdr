@@ -21,6 +21,7 @@ from hawkxdr.api import __main__ as api_main
 from hawkxdr.approvals import operators, records, service
 from hawkxdr.approvals.errors import ApprovalRefused
 from hawkxdr.approvals.operators import Role, VerifiedOperator
+from hawkxdr.core import actors
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import (
@@ -562,13 +563,16 @@ async def reach_goal(factory: SessionFactory, tenant: Tenant, case: Case) -> Non
     if case.action is Action.REVOKE_AGENT_TOKENS:
         async with tenant_session(factory, tenant.org_id) as session:
             await session.execute(
-                text("UPDATE agent_tokens SET revoked_at = now() WHERE app_id = :a"),
+                text(
+                    "UPDATE agent_tokens SET revoked_at = now()"
+                    ", revoked_by = 'cli:test (self-declared)' WHERE app_id = :a"
+                ),
                 {"a": tenant.app_id},
             )
     elif case.action is Action.BLOCK_MCP_TOOL:
         await mcp_registry.block(factory, tenant.org_id, case.ids[0], "someone")
     elif case.action is Action.DISABLE_API_KEY:
-        await tenants.revoke_api_key(factory, tenant.org_id, case.ids[0])
+        await tenants.revoke_api_key(factory, tenant.org_id, case.ids[0], "t")
     else:
         await guard_settings.change(
             factory, tenant.org_id, "someone", enforcement=Enforcement.BLOCK, dry_run=False
@@ -1295,18 +1299,21 @@ async def test_the_joinable_services_behave_like_their_wrappers(
     factory: SessionFactory, tenant: Tenant
 ) -> None:
     token = await add_token(factory, tenant)
+    by = actors.cli_actor("a")
     async with tenant_session(factory, tenant.org_id) as session:
-        assert await agent_tokens.revoke_in(session, token, "a") is True
-        assert await agent_tokens.revoke_in(session, token, "a") is False  # no error
+        assert await agent_tokens.revoke_in(session, token, by) is True
+        assert await agent_tokens.revoke_in(session, token, by) is False  # no error
         with pytest.raises(tenants.TenantError):
-            await agent_tokens.revoke_in(session, uuid4(), "a")
+            await agent_tokens.revoke_in(session, uuid4(), by)
+        with pytest.raises(tenants.TenantError, match="revoked_by"):
+            await agent_tokens.revoke_in(session, token, "free text")
     await agent_tokens.revoke(factory, tenant.org_id, token, "a")  # unchanged for old callers
     with pytest.raises(tenants.TenantError, match="actor"):
         await agent_tokens.revoke(factory, tenant.org_id, token, " ")
     key = await tenants.issue_api_key(factory, tenant.org_id, tenant.app_id, "k")
     async with tenant_session(factory, tenant.org_id) as session:
-        await tenants.revoke_api_key_in(session, key.key_id)
-        await tenants.revoke_api_key_in(session, key.key_id)
+        await tenants.revoke_api_key_in(session, key.key_id, by)
+        await tenants.revoke_api_key_in(session, key.key_id, by)
         assert not await tenants.key_is_active(session, key.key_id)
     after, changes = None, None
     async with tenant_session(factory, tenant.org_id) as session:

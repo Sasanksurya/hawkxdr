@@ -72,9 +72,9 @@ async def test_forged_org_id_is_rejected(
 
 
 async def test_revoked_key_is_rejected(factory: SessionFactory, tenant: Tenant) -> None:
-    await service.revoke_api_key(factory, tenant.org_id, tenant.key.key_id)
+    await service.revoke_api_key(factory, tenant.org_id, tenant.key.key_id, "t")
     first = (await _load(factory, tenant, tenant.key)).revoked_at
-    await service.revoke_api_key(factory, tenant.org_id, tenant.key.key_id)
+    await service.revoke_api_key(factory, tenant.org_id, tenant.key.key_id, "t")
     assert (await _load(factory, tenant, tenant.key)).revoked_at == first
     assert await service.verify_api_key(factory, tenant.key.raw) is None
 
@@ -101,7 +101,7 @@ async def test_rotation_keeps_old_key_until_revoked(
     assert new_row.expires_at is not None
     assert new_row.expires_at - new_row.created_at == timedelta(days=30)
 
-    await service.revoke_api_key(factory, tenant.org_id, tenant.key.key_id)
+    await service.revoke_api_key(factory, tenant.org_id, tenant.key.key_id, "t")
     assert await service.verify_api_key(factory, tenant.key.raw) is None
     assert await service.verify_api_key(factory, new.raw) is not None
     with pytest.raises(service.TenantError):
@@ -112,7 +112,7 @@ async def test_cannot_manage_another_tenants_keys(
     factory: SessionFactory, tenant: Tenant, other_tenant: Tenant
 ) -> None:
     with pytest.raises(service.TenantError):
-        await service.revoke_api_key(factory, tenant.org_id, other_tenant.key.key_id)
+        await service.revoke_api_key(factory, tenant.org_id, other_tenant.key.key_id, "t")
     with pytest.raises(service.TenantError):
         await service.rotate_api_key(factory, tenant.org_id, other_tenant.key.key_id)
     with pytest.raises(service.TenantError):

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.approvals.operators import VerifiedOperator
+from hawkxdr.core import actors
 from hawkxdr.core.db.models import ApiKey, McpTool
 from hawkxdr.guard.base import Enforcement
 from hawkxdr.investigator import actions
@@ -25,7 +26,7 @@ from hawkxdr.tenants import guard_settings, service
 
 def actor_of(operator: VerifiedOperator) -> str:
     """Return the actor text for change tables: derived from the verified operator."""
-    return f"operator:{operator.name} ({operator.operator_id})"
+    return actors.operator_actor(operator.name, operator.operator_id)
 
 
 def approved_token_ids(target: Target, approved: dict[str, Any]) -> list[UUID]:
@@ -69,7 +70,7 @@ async def apply_action(
             select(ApiKey.revoked_at).where(ApiKey.id == target.id).with_for_update()
         )
         already_revoked = revoked_at is not None
-        await service.revoke_api_key_in(session, target.id)
+        await service.revoke_api_key_in(session, target.id, actor)
         return {"revoked": 0 if already_revoked else 1, "already_revoked": int(already_revoked)}
     if action is Action.ENABLE_GUARD_BLOCK_MODE:
         _, changes = await guard_settings.change_in(

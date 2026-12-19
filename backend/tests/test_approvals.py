@@ -419,7 +419,11 @@ async def test_a_token_revoked_or_expired_after_approval_refuses_consume(
     approved = await approve(factory, operator, investigation_id)
     async with tenant_session(factory, tenant.org_id) as session:
         await session.execute(
-            text("UPDATE agent_tokens SET revoked_at = now() WHERE id = :id"), {"id": ids[0]}
+            text(
+                "UPDATE agent_tokens SET revoked_at = now()"
+                ", revoked_by = 'cli:test (self-declared)' WHERE id = :id"
+            ),
+            {"id": ids[0]},
         )
     assert await refused_code(consume(factory, operator, approved)) == "refused"
     assert await approval_state(factory, tenant, approved.approval_id) == "active"
@@ -524,7 +528,7 @@ async def test_disable_api_key_needs_a_pick_from_the_code_derived_candidates(
     approved = await approve(factory, operator, investigation_id, target_id=tenant.key.key_id)
     assert approved.target == Target(TargetKind.API_KEY, tenant.key.key_id)
     # A key revoked since is no longer a candidate or a live target.
-    await tenants.revoke_api_key(factory, tenant.org_id, tenant.key.key_id)
+    await tenants.revoke_api_key(factory, tenant.org_id, tenant.key.key_id, "t")
     assert await refused_code(consume(factory, operator, approved)) == "refused"
 
 

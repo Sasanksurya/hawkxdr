@@ -30,6 +30,7 @@ NO_UPDATE = {
     "investigations",
     "approval_records",
     "executions",
+    "audit_chain",
 }
 # Tables where only these columns may be updated, whatever the row.
 # The column a test may name where a table has no ``updated_at``.
@@ -41,6 +42,7 @@ UPDATE_ONLY = {
     "approvals": "consumed_at",
     "approval_records": "reason",
     "executions": "outcome",
+    "audit_chain": "link_hash",
 }
 NO_DELETE = {
     "agent_tokens",
@@ -58,6 +60,7 @@ NO_DELETE = {
     "approvals",
     "approval_records",
     "executions",
+    "audit_chain",
     "investigator_tenant_settings",
     "investigator_usage",
     "investigation_claims",

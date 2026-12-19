@@ -43,7 +43,7 @@ def test_full_key_lifecycle(monkeypatch: pytest.MonkeyPatch, postgres: Postgres)
 
     rotated = _invoke("rotate-api-key", "--org-id", org, "--key-id", issued["key_id"])
     assert _is_valid(postgres.app_url, issued["api_key"])
-    _invoke("revoke-api-key", "--org-id", org, "--key-id", issued["key_id"])
+    _invoke("revoke-api-key", "--org-id", org, "--key-id", issued["key_id"], "--actor", "ana")
     assert not _is_valid(postgres.app_url, issued["api_key"])
     assert _is_valid(postgres.app_url, rotated["api_key"])
 

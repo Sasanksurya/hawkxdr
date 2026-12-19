@@ -342,6 +342,36 @@ class MigrationSettings(_EnvSettings):
     migration_database_url: SecretStr = Field(min_length=1)
 
 
+class AuditSettings(LoggingSettings):
+    """The audit commands: read-only database access and the anchor key. Nothing else.
+
+    Deliberately no master key and no ``DATABASE_URL``: ``audit-verify`` and ``audit-anchor`` run
+    where neither exists, and ``AUDIT_DATABASE_URL`` and ``AUDIT_ANCHOR_KEY`` are given to no other
+    service (a gate check reads the other services' environments).
+    """
+
+    audit_database_url: SecretStr = Field(min_length=1)
+    """The ``hawkxdr_audit`` role: ``SELECT`` on the audit tables only."""
+    audit_anchor_key: SecretStr | None = None
+    """A key of its own (64 hex characters), never the master key. Needed to write or check
+    anchors."""
+    audit_anchor_interval_seconds: float = Field(default=300.0, ge=1)
+
+    @field_validator("audit_anchor_key")
+    @classmethod
+    def _anchor_key_is_256_bit_hex(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", value.get_secret_value()):
+            raise ValueError("must be 64 hexadecimal characters")
+        return value
+
+    @property
+    def anchor_key(self) -> bytes | None:
+        """The raw 32-byte anchor key, if set."""
+        if self.audit_anchor_key is None:
+            return None
+        return bytes.fromhex(self.audit_anchor_key.get_secret_value())
+
+
 EVIDENCE_WAIT_HARD_MAX_SECONDS = 60.0
 """No setting can make an alert wait longer than this for its evidence."""
 
