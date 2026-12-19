@@ -41,6 +41,7 @@ from hawkxdr.core.db.models import (
     Event,
     EventKey,
     EventProcessing,
+    Execution,
     GuardDecisionRecord,
     GuardSettingsChange,
     IncidentEvidence,
@@ -560,6 +561,22 @@ async def make_tenant(factory: SessionFactory) -> Tenant:
             )
         )
         await session.flush()
+        session.add(
+            Execution(
+                org_id=org_id,
+                approval_id=approval_id,
+                investigation_id=investigation_id,
+                incident_id=incident_id,
+                action="enable_guard_block_mode",
+                target_kind="org",
+                target_id=org_id,
+                outcome="applied",
+                approved_snapshot_sha256="0" * 64,
+                executed_snapshot_sha256="0" * 64,
+                result={},
+                operator_id=operator_id,
+            )
+        )
         session.add(
             ApprovalRecord(
                 org_id=org_id,

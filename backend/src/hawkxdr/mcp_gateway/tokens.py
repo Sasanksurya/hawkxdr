@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hawkxdr.core.db.engine import SessionFactory
@@ -195,6 +195,23 @@ async def issue(
     return IssuedToken(token_id, raw, expires_at, tuple(tools))
 
 
+def active_clause() -> ColumnElement[bool]:
+    """Return the condition for a usable token: not revoked and not expired (database clock).
+
+    ``authenticate`` and the executor's verify step both use it, so what verify checks is what the
+    gateway enforces.
+    """
+    return (AgentToken.revoked_at.is_(None)) & (AgentToken.expires_at > func.now())
+
+
+async def is_active(session: AsyncSession, token_id: UUID) -> bool:
+    """Whether the gateway would still accept the token with this ID (it checks the hash too)."""
+    found = await session.scalar(
+        select(AgentToken.id).where(AgentToken.id == token_id, active_clause())
+    )
+    return found is not None
+
+
 async def authenticate(factory: SessionFactory, raw: str) -> Principal | None:
     """Return who a token proves, or ``None`` if it is unknown, expired or revoked.
 
@@ -206,11 +223,7 @@ async def authenticate(factory: SessionFactory, raw: str) -> Principal | None:
         return None
     async with tenant_session(factory, org_id) as session:
         row = await session.scalar(
-            select(AgentToken).where(
-                AgentToken.token_hash == hash_token(raw),
-                AgentToken.revoked_at.is_(None),
-                AgentToken.expires_at > func.now(),
-            )
+            select(AgentToken).where(AgentToken.token_hash == hash_token(raw), active_clause())
         )
         if row is None:
             return None
@@ -227,19 +240,29 @@ async def touch(factory: SessionFactory, principal: Principal) -> None:
         )
 
 
-async def revoke(factory: SessionFactory, org_id: UUID, token_id: UUID, actor: str) -> None:
-    """Revoke a token. It stops working on its next use."""
+async def revoke_in(session: AsyncSession, token_id: UUID, actor: str) -> bool:
+    """Revoke a token inside the caller's transaction. Returns whether this call revoked it.
+
+    ``False`` means it was already revoked, which is not an error. The caller logs after commit.
+    """
     if not actor.strip() or len(actor) > 200:
         raise TenantError("actor must be 1 to 200 characters")
+    found = await session.scalar(select(AgentToken.id).where(AgentToken.id == token_id))
+    if found is None:
+        raise TenantError("token not found")
+    revoked = await session.scalar(
+        update(AgentToken)
+        .where(AgentToken.id == token_id, AgentToken.revoked_at.is_(None))
+        .values(revoked_at=func.now())
+        .returning(AgentToken.id)
+    )
+    return revoked is not None
+
+
+async def revoke(factory: SessionFactory, org_id: UUID, token_id: UUID, actor: str) -> None:
+    """Revoke a token. It stops working on its next use."""
     async with tenant_session(factory, org_id) as session:
-        found = await session.scalar(select(AgentToken.id).where(AgentToken.id == token_id))
-        if found is None:
-            raise TenantError("token not found")
-        await session.execute(
-            update(AgentToken)
-            .where(AgentToken.id == token_id, AgentToken.revoked_at.is_(None))
-            .values(revoked_at=func.now())
-        )
+        await revoke_in(session, token_id, actor)
     log.info("agent_token_revoked", org_id=str(org_id), token_id=str(token_id), actor=actor)
 
 

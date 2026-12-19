@@ -145,3 +145,75 @@ def slack_body(*, kind: str, incident: IncidentView) -> dict[str, Any]:
             }
         )
     return {"text": headline, "blocks": blocks}
+
+
+# --- A failed verification of an executed approval (stage 6b). IDs and closed codes only.
+
+EXECUTION_NOTICE = (
+    "An approved action was executed but its effect could not be confirmed. Check it now. "
+    "Nothing re-runs the action."
+)
+
+
+def execution_failed_body(
+    *,
+    delivery_id: UUID,
+    sent_at: datetime,
+    execution_id: UUID,
+    approval_id: UUID,
+    investigation_id: UUID,
+    incident_id: UUID,
+    action: str,
+    target_kind: str,
+    target_id: UUID,
+    failed_checks: tuple[str, ...],
+) -> dict[str, Any]:
+    """Return the generic webhook payload for ``execution.verify_failed``.
+
+    Every value is an ID, a closed code or a time. No name, label, reason, report text or secret
+    is ever put here.
+    """
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "delivery_id": str(delivery_id),
+        "type": "execution.verify_failed",
+        "sent_at": sent_at.isoformat(),
+        "execution": {
+            "id": str(execution_id),
+            "approval_id": str(approval_id),
+            "investigation_id": str(investigation_id),
+            "incident_id": str(incident_id),
+            "action": action,
+            "target": {"kind": target_kind, "id": str(target_id)},
+            "failed_checks": list(failed_checks),
+        },
+        "notice": EXECUTION_NOTICE,
+    }
+
+
+def execution_failed_slack_body(
+    *,
+    execution_id: UUID,
+    incident_id: UUID,
+    action: str,
+    target_kind: str,
+    target_id: UUID,
+    failed_checks: tuple[str, ...],
+) -> dict[str, Any]:
+    """Return the Slack message for a failed verification."""
+    headline = "HawkXDR: an executed action could not be verified"
+    fields = [
+        f"*Action*\n{slack_escape(action)}",
+        f"*Target*\n{slack_escape(target_kind)} {target_id}",
+        f"*Failed checks*\n{slack_escape(', '.join(failed_checks)) or 'none'}",
+        f"*Execution ID*\n{execution_id}",
+        f"*Incident ID*\n{incident_id}",
+    ]
+    return {
+        "text": headline,
+        "blocks": [
+            {"type": "header", "text": {"type": "plain_text", "text": headline}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": EXECUTION_NOTICE}},
+            {"type": "section", "fields": [{"type": "mrkdwn", "text": text} for text in fields]},
+        ],
+    }

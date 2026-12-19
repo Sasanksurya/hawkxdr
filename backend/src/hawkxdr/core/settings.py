@@ -214,6 +214,41 @@ class OperatorSettings(_EnvSettings):
         return self
 
 
+class AlertSendSettings(_EnvSettings):
+    """How alerts are sent. The admin CLI reads these too, to check and test a destination."""
+
+    # Off in production. On, it allows http and loopback or private addresses, so a local
+    # receiver can be used. Cloud metadata and link-local addresses stay blocked.
+    alerts_allow_insecure_destinations: bool = False
+    alerts_connect_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    alerts_total_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Longer responses are cut off. They are never stored or logged.
+    alerts_response_max_bytes: int = Field(default=4096, ge=1, le=1_048_576)
+
+    @model_validator(mode="after")
+    def _connect_fits_in_total(self) -> Self:
+        if self.alerts_connect_timeout_seconds > self.alerts_total_timeout_seconds:
+            raise ValueError("ALERTS_CONNECT_TIMEOUT_SECONDS must not exceed the total timeout")
+        return self
+
+
+class ExecutorSettings(_EnvSettings):
+    """Executing an approval, verifying it, and alerting when verification fails (stage 6b)."""
+
+    # The longest verify waits for a cache to expire. It must cover the guard settings cache
+    # lifetime plus the margin (ApiSettings checks), so verify never runs before a stale entry
+    # could still be served.
+    executor_verify_max_wait_seconds: float = Field(default=30.0, ge=1, le=600)
+    # Added to the cache lifetime: clock granularity and a read that began just before commit.
+    executor_verify_margin_seconds: float = Field(default=1.0, ge=0, le=60)
+    # Sends of a verify_failed alert to one destination, with a pause between tries.
+    executor_alert_attempts: int = Field(default=3, ge=1, le=10)
+    executor_alert_retry_seconds: float = Field(default=1.0, ge=0, le=30)
+    # Refuse an execution by the operator who approved it. Off by default: an organization with
+    # one approver could never execute.
+    executor_require_different_operator: bool = False
+
+
 class ApiSettings(
     DatabaseSettings,
     CryptoSettings,
@@ -221,6 +256,8 @@ class ApiSettings(
     GuardSettings,
     AgentTokenSettings,
     OperatorSettings,
+    ExecutorSettings,
+    AlertSendSettings,
 ):
     """Settings for the HTTP API process."""
 
@@ -238,6 +275,16 @@ class ApiSettings(
     backpressure_retry_after_seconds: int = Field(default=5, ge=1)
     # Unpublished outbox rows at which intake returns 503, so a stopped relay is noticed.
     outbox_intake_limit: int = Field(default=50_000, ge=1, le=10_000_000)
+
+    @model_validator(mode="after")
+    def _verify_waits_out_the_guard_cache(self) -> Self:
+        needed = self.guard_settings_cache_seconds + self.executor_verify_margin_seconds
+        if self.executor_verify_max_wait_seconds < needed:
+            raise ValueError(
+                "EXECUTOR_VERIFY_MAX_WAIT_SECONDS must be at least GUARD_SETTINGS_CACHE_SECONDS "
+                "plus EXECUTOR_VERIFY_MARGIN_SECONDS"
+            )
+        return self
 
 
 class _ProcessSettings(DatabaseSettings, EventBusSettings):
@@ -297,24 +344,6 @@ class MigrationSettings(_EnvSettings):
 
 EVIDENCE_WAIT_HARD_MAX_SECONDS = 60.0
 """No setting can make an alert wait longer than this for its evidence."""
-
-
-class AlertSendSettings(_EnvSettings):
-    """How alerts are sent. The admin CLI reads these too, to check and test a destination."""
-
-    # Off in production. On, it allows http and loopback or private addresses, so a local
-    # receiver can be used. Cloud metadata and link-local addresses stay blocked.
-    alerts_allow_insecure_destinations: bool = False
-    alerts_connect_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
-    alerts_total_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
-    # Longer responses are cut off. They are never stored or logged.
-    alerts_response_max_bytes: int = Field(default=4096, ge=1, le=1_048_576)
-
-    @model_validator(mode="after")
-    def _connect_fits_in_total(self) -> Self:
-        if self.alerts_connect_timeout_seconds > self.alerts_total_timeout_seconds:
-            raise ValueError("ALERTS_CONNECT_TIMEOUT_SECONDS must not exceed the total timeout")
-        return self
 
 
 class AlertSettings(WorkerSettings, CryptoSettings, AlertSendSettings):

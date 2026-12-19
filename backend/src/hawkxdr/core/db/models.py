@@ -739,6 +739,21 @@ class ApprovalRecord(UuidPrimaryKey, Base):
             ["org_id", "investigation_id"], ["investigations.org_id", "investigations.id"]
         ),
         ForeignKeyConstraint(["org_id", "approval_id"], ["approvals.org_id", "approvals.id"]),
+        ForeignKeyConstraint(["org_id", "execution_id"], ["executions.org_id", "executions.id"]),
+        Index(
+            "uq_approval_records_verify",
+            "org_id",
+            "approval_id",
+            unique=True,
+            postgresql_where=text("kind IN ('verify_passed', 'verify_failed')"),
+        ),
+        Index(
+            "uq_approval_records_alert",
+            "org_id",
+            "approval_id",
+            unique=True,
+            postgresql_where=text("kind IN ('alert_sent', 'alert_failed')"),
+        ),
         Index(
             "uq_approval_records_denied",
             "org_id",
@@ -764,7 +779,7 @@ class ApprovalRecord(UuidPrimaryKey, Base):
 
     seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
     org_id: Mapped[UUID] = _org_fk()
-    kind: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(16))
     operator_id: Mapped[UUID]
     operator_name: Mapped[str] = mapped_column(String(100))
     operator_role: Mapped[str] = mapped_column(String(8))
@@ -778,6 +793,42 @@ class ApprovalRecord(UuidPrimaryKey, Base):
     investigation_hash: Mapped[str] = mapped_column(String(64))
     reason: Mapped[str | None] = mapped_column(Text)
     """Untrusted text from the operator. Never instructions."""
+    execution_id: Mapped[UUID | None]
+    """Stage 6b: the execution this record belongs to (executed, verify and alert records)."""
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    """Stage 6b: a closed code, such as ``applied`` or ``verify_failed``'s first check code."""
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """Stage 6b: closed codes, numbers and IDs only. Never text from an operator or a model."""
     schema_version: Mapped[int] = mapped_column(Integer)
     content_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Execution(UuidPrimaryKey, Base):
+    """The one execution of an approval. Append-only: a replay returns this row."""
+
+    __tablename__ = "executions"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "approval_id"], ["approvals.org_id", "approvals.id"]),
+        ForeignKeyConstraint(["org_id", "operator_id"], ["operators.org_id", "operators.id"]),
+        UniqueConstraint("org_id", "id"),
+        UniqueConstraint("org_id", "approval_id"),
+        Index(None, "org_id", "investigation_id"),
+        {"comment": "One execution per approval. Append-only. The first result is the only one."},
+    )
+
+    org_id: Mapped[UUID] = _org_fk()
+    approval_id: Mapped[UUID]
+    investigation_id: Mapped[UUID]
+    incident_id: Mapped[UUID]
+    action: Mapped[str] = mapped_column(String(32))
+    target_kind: Mapped[str] = mapped_column(String(16))
+    target_id: Mapped[UUID]
+    outcome: Mapped[str] = mapped_column(String(32))
+    """``applied`` or ``noop_already_reached``."""
+    approved_snapshot_sha256: Mapped[str] = mapped_column(String(64))
+    executed_snapshot_sha256: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    """Closed codes and counts: what was set, what was left alone, how many rows changed."""
+    operator_id: Mapped[UUID]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

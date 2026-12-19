@@ -51,8 +51,8 @@ async def show(factory: SessionFactory, org_id: UUID) -> TenantGuardSettings:
     return await load(factory, org_id)
 
 
-async def change(
-    factory: SessionFactory,
+async def change_in(
+    session: AsyncSession,
     org_id: UUID,
     actor: str,
     *,
@@ -60,10 +60,12 @@ async def change(
     fail_mode: FailMode | None = None,
     dry_run: bool | None = None,
     kill_switch: bool | None = None,
-) -> TenantGuardSettings:
-    """Apply the given fields, recording who changed what. ``None`` leaves a field as is.
+) -> tuple[TenantGuardSettings, dict[str, Any]]:
+    """Apply the given fields inside the caller's transaction; return the new settings and changes.
 
-    The history row is written in the same transaction as the change.
+    ``None`` leaves a field as is. The history row is written in the same transaction. The
+    caller logs ``guard_settings_changed`` after its commit. ``changes`` is empty when nothing
+    differed (nothing is written then).
     """
     actor = clean_actor(actor)
     requested: dict[str, Any] = {
@@ -79,33 +81,59 @@ async def change(
     if not requested:
         raise TenantError("nothing to change")
 
-    async with tenant_session(factory, org_id) as session:
-        await _require_organization(session, org_id)
+    await _require_organization(session, org_id)
+    await session.execute(
+        insert(TenantGuardSettingsRecord).values(org_id=org_id).on_conflict_do_nothing()
+    )
+    # Locked, so concurrent changes are recorded one after the other.
+    record = await session.scalar(
+        select(TenantGuardSettingsRecord)
+        .where(TenantGuardSettingsRecord.org_id == org_id)
+        .with_for_update()
+    )
+    assert record is not None  # noqa: S101 - inserted above if it was missing
+    before = _to_settings(record)
+    after = replace(before, **requested)
+    old, new = asdict(before), asdict(after)
+    changes = {name: {"from": old[name], "to": new[name]} for name in old if old[name] != new[name]}
+    if changes:
         await session.execute(
-            insert(TenantGuardSettingsRecord).values(org_id=org_id).on_conflict_do_nothing()
-        )
-        # Locked, so concurrent changes are recorded one after the other.
-        record = await session.scalar(
-            select(TenantGuardSettingsRecord)
+            update(TenantGuardSettingsRecord)
             .where(TenantGuardSettingsRecord.org_id == org_id)
-            .with_for_update()
+            .values(**requested)
         )
-        assert record is not None  # noqa: S101 - inserted above if it was missing
-        before = _to_settings(record)
-        after = replace(before, **requested)
-        old, new = asdict(before), asdict(after)
-        changes = {
-            name: {"from": old[name], "to": new[name]} for name in old if old[name] != new[name]
-        }
-        if changes:
-            await session.execute(
-                update(TenantGuardSettingsRecord)
-                .where(TenantGuardSettingsRecord.org_id == org_id)
-                .values(**requested)
-            )
-            session.add(GuardSettingsChange(org_id=org_id, actor=actor, changes=changes))
+        session.add(GuardSettingsChange(org_id=org_id, actor=actor, changes=changes))
+    return after, changes
+
+
+async def change(
+    factory: SessionFactory,
+    org_id: UUID,
+    actor: str,
+    *,
+    enforcement: Enforcement | None = None,
+    fail_mode: FailMode | None = None,
+    dry_run: bool | None = None,
+    kill_switch: bool | None = None,
+) -> TenantGuardSettings:
+    """Apply the given fields, recording who changed what. ``None`` leaves a field as is.
+
+    The history row is written in the same transaction as the change.
+    """
+    async with tenant_session(factory, org_id) as session:
+        after, changes = await change_in(
+            session,
+            org_id,
+            actor,
+            enforcement=enforcement,
+            fail_mode=fail_mode,
+            dry_run=dry_run,
+            kill_switch=kill_switch,
+        )
 
     if changes:
         # After the commit, so the log never reports a change that did not happen.
-        log.warning("guard_settings_changed", org_id=str(org_id), actor=actor, changes=changes)
+        log.warning(
+            "guard_settings_changed", org_id=str(org_id), actor=clean_actor(actor), changes=changes
+        )
     return after

@@ -133,6 +133,9 @@ services:
 
   api:
     <<: *app-image
+    extra_hosts:
+      # Lets `make gate` reach its local receiver for the alert on a failed verification.
+      - "host.docker.internal:host-gateway"
     environment:
       <<: *tracing
       DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
@@ -157,6 +160,13 @@ services:
       OPERATOR_RATE_READS_PER_MINUTE: ${OPERATOR_RATE_READS_PER_MINUTE:-120}
       OPERATOR_RATE_DECISIONS_PER_MINUTE: ${OPERATOR_RATE_DECISIONS_PER_MINUTE:-10}
       OPERATOR_RATE_FAILED_AUTH_PER_MINUTE: ${OPERATOR_RATE_FAILED_AUTH_PER_MINUTE:-20}
+      EXECUTOR_VERIFY_MAX_WAIT_SECONDS: ${EXECUTOR_VERIFY_MAX_WAIT_SECONDS:-30}
+      EXECUTOR_VERIFY_MARGIN_SECONDS: ${EXECUTOR_VERIFY_MARGIN_SECONDS:-1}
+      EXECUTOR_ALERT_ATTEMPTS: ${EXECUTOR_ALERT_ATTEMPTS:-3}
+      EXECUTOR_ALERT_RETRY_SECONDS: ${EXECUTOR_ALERT_RETRY_SECONDS:-1}
+      EXECUTOR_REQUIRE_DIFFERENT_OPERATOR: ${EXECUTOR_REQUIRE_DIFFERENT_OPERATOR:-false}
+      # The API sends the alert for a failed verification; off outside the gate.
+      ALERTS_ALLOW_INSECURE_DESTINATIONS: ${ALERTS_ALLOW_INSECURE_DESTINATIONS:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "127.0.0.1:8000:8000"

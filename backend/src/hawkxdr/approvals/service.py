@@ -245,6 +245,10 @@ def _view(row: Investigation, evaluation: Evaluation) -> dict[str, Any]:
         "prompt_version": row.prompt_version,
         "investigation_hash": investigation_hash(row),
         "created_at": _iso(row.created_at),
+        # Exactly what approving and executing would set, and what they leave alone.
+        "will_change": actions.change_description(Action(row.recommended_action))
+        if row.recommended_action in {item.value for item in EXECUTABLE}
+        else {},
     }
 
 
@@ -320,7 +324,7 @@ async def show(factory: SessionFactory, org_id: UUID, investigation_id: UUID) ->
     }
 
 
-async def _require_live_operator(
+async def require_live_operator(
     session: AsyncSession, operator: VerifiedOperator, role: Role | None
 ) -> None:
     """Check again, inside the transaction, that the operator and token are still valid."""
@@ -342,7 +346,7 @@ async def _require_live_operator(
         raise ApprovalRefused("forbidden")
 
 
-async def _lock_incident(session: AsyncSession, incident_id: UUID) -> tuple[str, str]:
+async def lock_incident(session: AsyncSession, incident_id: UUID) -> tuple[str, str]:
     """Lock the incident row; return ``(severity, status)`` as they are after any change."""
     found = (
         await session.execute(
@@ -408,8 +412,8 @@ async def approve(
     choices = await actions.candidates(factory, facts, action)
     try:
         async with tenant_session(factory, org_id) as session:
-            await _require_live_operator(session, operator, Role.APPROVER)
-            incident = await _lock_incident(session, row.incident_id)
+            await require_live_operator(session, operator, Role.APPROVER)
+            incident = await lock_incident(session, row.incident_id)
             stale = staleness(
                 action=row.recommended_action,
                 status=row.status,
@@ -530,9 +534,9 @@ async def deny(
     org_id = operator.org_id
     try:
         async with tenant_session(factory, org_id) as session:
-            await _require_live_operator(session, operator, Role.APPROVER)
+            await require_live_operator(session, operator, Role.APPROVER)
             row = await _investigation(session, investigation_id)
-            await _lock_incident(session, row.incident_id)
+            await lock_incident(session, row.incident_id)
             await session.execute(
                 update(Approval)
                 .where(
@@ -606,71 +610,114 @@ async def consume(
     org_id = tokens.parse(tokens.Kind.APPROVAL, raw_token)
     if org_id is None or org_id != operator.org_id:
         raise ApprovalRefused("refused")
-    digest = hasher.hash(tokens.Kind.APPROVAL, org_id, raw_token)
     async with tenant_session(factory, org_id) as session:
-        row = (
-            await session.execute(
-                update(Approval)
-                .where(
-                    Approval.org_id == org_id,
-                    Approval.token_hash == digest,
-                    Approval.investigation_id == investigation_id,
-                    Approval.action == action.value,
-                    Approval.target_kind == target.kind.value,
-                    Approval.target_id == target.id,
-                    Approval.snapshot_sha256 == snapshot_sha256,
-                    Approval.state == "active",
-                    Approval.expires_at > func.clock_timestamp(),
-                    exists().where(
-                        Operator.id == operator.operator_id,
-                        Operator.org_id == org_id,
-                        Operator.role == Role.APPROVER.value,
-                        Operator.disabled_at.is_(None),
-                    ),
-                    exists().where(
-                        OperatorToken.id == operator.token_id,
-                        OperatorToken.operator_id == operator.operator_id,
-                        OperatorToken.org_id == org_id,
-                        OperatorToken.revoked_at.is_(None),
-                        OperatorToken.expires_at > func.clock_timestamp(),
-                    ),
-                )
-                .values(
-                    state="consumed",
-                    consumed_at=func.clock_timestamp(),
-                    consumed_by=operator.operator_id,
-                )
-                .returning(Approval.id, Approval.incident_id, Approval.snapshot)
-            )
-        ).first()
-        if row is None:
-            log.warning(
-                "approval_consume_refused",
-                org_id=str(org_id),
-                investigation_id=str(investigation_id),
-                operator_id=str(operator.operator_id),
-            )
-            raise ApprovalRefused("refused")
-        investigation = await _investigation(session, investigation_id)
-        await records.append(
+        consumed = await consume_in(
             session,
-            kind="consumed",
-            operator=operator,
+            hasher,
+            operator,
+            raw_token,
             investigation_id=investigation_id,
-            incident_id=row.incident_id,
-            action=action.value,
-            investigation_hash=investigation_hash(investigation),
-            approval_id=row.id,
-            target_kind=target.kind.value,
-            target_id=target.id,
+            action=action,
+            target=target,
             snapshot_sha256=snapshot_sha256,
         )
-    log.info(
-        "approval_consumed",
-        org_id=str(org_id),
-        approval_id=str(row.id),
-        operator_id=str(operator.operator_id),
+    log_consumed(consumed, operator)
+    return consumed
+
+
+async def consume_in(
+    session: AsyncSession,
+    hasher: tokens.TokenHasher,
+    operator: VerifiedOperator,
+    raw_token: str,
+    *,
+    investigation_id: UUID,
+    action: Action,
+    target: Target,
+    snapshot_sha256: str | None,
+) -> Consumed:
+    """:func:`consume` inside the caller's transaction (the executor's).
+
+    ``snapshot_sha256=None`` leaves the snapshot out of the condition, and only for a no-op: the
+    executor passes ``None`` solely when ``actions.execution_plan`` found the action's goal
+    already reached, so nothing is changed and there is nothing for the snapshot to protect.
+    Every other condition still applies. The ``consumed`` record carries the approved hash.
+    """
+    org_id = tokens.parse(tokens.Kind.APPROVAL, raw_token)
+    if org_id is None or org_id != operator.org_id:
+        raise ApprovalRefused("refused")
+    digest = hasher.hash(tokens.Kind.APPROVAL, org_id, raw_token)
+    conditions = [
+        Approval.org_id == org_id,
+        Approval.token_hash == digest,
+        Approval.investigation_id == investigation_id,
+        Approval.action == action.value,
+        Approval.target_kind == target.kind.value,
+        Approval.target_id == target.id,
+        Approval.state == "active",
+        Approval.expires_at > func.clock_timestamp(),
+        exists().where(
+            Operator.id == operator.operator_id,
+            Operator.org_id == org_id,
+            Operator.role == Role.APPROVER.value,
+            Operator.disabled_at.is_(None),
+        ),
+        exists().where(
+            OperatorToken.id == operator.token_id,
+            OperatorToken.operator_id == operator.operator_id,
+            OperatorToken.org_id == org_id,
+            OperatorToken.revoked_at.is_(None),
+            OperatorToken.expires_at > func.clock_timestamp(),
+        ),
+    ]
+    if snapshot_sha256 is not None:
+        conditions.append(Approval.snapshot_sha256 == snapshot_sha256)
+    row = (
+        await session.execute(
+            update(Approval)
+            .where(*conditions)
+            .values(
+                state="consumed",
+                consumed_at=func.clock_timestamp(),
+                consumed_by=operator.operator_id,
+            )
+            .returning(
+                Approval.id, Approval.incident_id, Approval.snapshot, Approval.snapshot_sha256
+            )
+        )
+    ).first()
+    if row is None:
+        log.warning(
+            "approval_consume_refused",
+            org_id=str(org_id),
+            investigation_id=str(investigation_id),
+            operator_id=str(operator.operator_id),
+        )
+        raise ApprovalRefused("refused")
+    investigation = await _investigation(session, investigation_id)
+    await records.append(
+        session,
+        kind="consumed",
+        operator=operator,
+        investigation_id=investigation_id,
+        incident_id=row.incident_id,
+        action=action.value,
+        investigation_hash=investigation_hash(investigation),
+        approval_id=row.id,
+        target_kind=target.kind.value,
+        target_id=target.id,
+        snapshot_sha256=row.snapshot_sha256,
     )
     return Consumed(
-        row.id, investigation_id, row.incident_id, action, target, row.snapshot, snapshot_sha256
+        row.id, investigation_id, row.incident_id, action, target, row.snapshot, row.snapshot_sha256
+    )
+
+
+def log_consumed(consumed: Consumed, operator: VerifiedOperator) -> None:
+    """Log a consumption. Called after the transaction that made it has committed."""
+    log.info(
+        "approval_consumed",
+        org_id=str(operator.org_id),
+        approval_id=str(consumed.approval_id),
+        operator_id=str(operator.operator_id),
     )

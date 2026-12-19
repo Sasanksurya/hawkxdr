@@ -364,25 +364,34 @@ async def approve(
     log.info("mcp_tool_approved", org_id=str(org_id), tool_id=str(tool_id), actor=actor)
 
 
+async def block_in(session: AsyncSession, org_id: UUID, tool_id: UUID, actor: str) -> None:
+    """Block a tool inside the caller's transaction, writing its change row.
+
+    Always writes, as :func:`block` does; a caller that wants a no-op checks the status first.
+    The caller logs after commit.
+    """
+    _require_actor(actor)
+    row = await session.scalar(select(McpTool).where(McpTool.id == tool_id).with_for_update())
+    if row is None:
+        raise TenantError("tool not found")
+    old = _stored(row)
+    row.status = Status.BLOCKED.value
+    row.approved_by = None
+    row.approved_at = None
+    session.add(
+        _change(
+            org_id, row.server_id, row.id, row.name, Kind.BLOCKED, actor, old=old,
+            new_description_hash=row.description_hash, new_schema_hash=row.schema_hash,
+            new_status=Status.BLOCKED, flag_rule_ids=row.flag_rule_ids,
+            other_rule_ids=row.other_rule_ids,
+        )
+    )  # fmt: skip
+
+
 async def block(factory: SessionFactory, org_id: UUID, tool_id: UUID, actor: str) -> None:
     """Block a tool. Only an approval, after a change, lets it be called again."""
-    _require_actor(actor)
     async with tenant_session(factory, org_id) as session:
-        row = await session.scalar(select(McpTool).where(McpTool.id == tool_id).with_for_update())
-        if row is None:
-            raise TenantError("tool not found")
-        old = _stored(row)
-        row.status = Status.BLOCKED.value
-        row.approved_by = None
-        row.approved_at = None
-        session.add(
-            _change(
-                org_id, row.server_id, row.id, row.name, Kind.BLOCKED, actor, old=old,
-                new_description_hash=row.description_hash, new_schema_hash=row.schema_hash,
-                new_status=Status.BLOCKED, flag_rule_ids=row.flag_rule_ids,
-                other_rule_ids=row.other_rule_ids,
-            )
-        )  # fmt: skip
+        await block_in(session, org_id, tool_id, actor)
     log.info("mcp_tool_blocked", org_id=str(org_id), tool_id=str(tool_id), actor=actor)
 
 

@@ -28,7 +28,7 @@ Investigation = Annotated[UUID, typer.Argument(help="Investigation ID.")]
 _LOCAL = {"localhost", "127.0.0.1", "::1"}
 
 
-def _client(token_env: str) -> httpx.Client:
+def _client(token_env: str, timeout: float = 15.0) -> httpx.Client:
     base = os.environ.get("HAWKXDR_API_URL", "http://127.0.0.1:8000")
     parts = urlsplit(base)
     if parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname in _LOCAL):
@@ -44,7 +44,7 @@ def _client(token_env: str) -> httpx.Client:
         headers={"Authorization": f"Bearer {token}"},
         follow_redirects=False,
         trust_env=False,
-        timeout=15.0,
+        timeout=timeout,
     )
 
 
@@ -119,3 +119,51 @@ def deny(
         _print(
             _finish(client.post(f"/v1/operator/investigations/{investigation_id}/deny", json=body))
         )
+
+
+@app.command()
+def execute(
+    approval_id: Annotated[UUID, typer.Argument(help="Approval ID, from `approve`.")],
+    approval_token_env: Annotated[
+        str,
+        typer.Option(
+            "--approval-token-env", help="NAME of the variable that holds the approval token."
+        ),
+    ],
+    token_env: TOKEN_ENV = "HAWKXDR_OPERATOR_TOKEN",  # noqa: S107
+) -> None:
+    """Execute an approval once, then show its verification. Approvers only.
+
+    Run it again to see the first result; it also finishes a verification or alert that a crash
+    left undone, and never runs the action a second time.
+    """
+    if approval_token_env.startswith("hxp_") or not approval_token_env.isidentifier():
+        typer.echo(
+            "error: --approval-token-env takes the NAME of a variable, not the token itself",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    raw = os.environ.get(approval_token_env, "")
+    if not raw:
+        typer.echo(f"error: the environment variable {approval_token_env} is not set", err=True)
+        raise typer.Exit(code=2)
+    # Verification can wait for a cache to expire, so the call may take longer than a read.
+    with _client(token_env, timeout=90.0) as client:
+        _print(
+            _finish(
+                client.post(
+                    f"/v1/operator/approvals/{approval_id}/execute",
+                    json={"approval_token": raw},
+                )
+            )
+        )
+
+
+@app.command()
+def status(
+    approval_id: Annotated[UUID, typer.Argument(help="Approval ID.")],
+    token_env: TOKEN_ENV = "HAWKXDR_OPERATOR_TOKEN",  # noqa: S107
+) -> None:
+    """Show an execution, its verification and its alert. Read-only: it changes nothing."""
+    with _client(token_env) as client:
+        _print(_finish(client.get(f"/v1/operator/approvals/{approval_id}/execution")))

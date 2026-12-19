@@ -1,4 +1,4 @@
-"""``/v1/operator``: list pending, show, approve and deny. Authenticated by operator token.
+"""``/v1/operator``: list pending, show, approve, deny, execute. Authenticated by operator token.
 
 The organization comes from the verified token and nowhere else. Every failure to authenticate
 is the same 401. Responses are never cached; the approve response carries the approval token,
@@ -19,10 +19,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from hawkxdr.api import signed
 from hawkxdr.api.ratelimit import RateLimiter, RateLimitUnavailable
 from hawkxdr.api.resources import Resources, get_resources
-from hawkxdr.api.v1.operator.schemas import ApproveRequest, DenyRequest
+from hawkxdr.api.v1.operator.schemas import ApproveRequest, DenyRequest, ExecuteRequest
 from hawkxdr.approvals import operators, service
 from hawkxdr.approvals.errors import ApprovalRefused
 from hawkxdr.approvals.operators import VerifiedOperator
+from hawkxdr.executor import service as executor
 
 log = structlog.get_logger(__name__)
 MAX_BODY_BYTES = 8192
@@ -140,6 +141,10 @@ async def _handle(
     except (SQLAlchemyError, OSError, TimeoutError) as failure:
         log.error("request_unavailable", reason="database error", exc_info=failure)
         return signed.error(503, "service unavailable")
+    except Exception as failure:
+        # Nothing was committed by a failed execution; the caller may try again.
+        log.error("request_failed", error=type(failure).__name__, exc_info=failure)
+        return signed.error(500, "internal error")
 
 
 async def _read[M: BaseModel](request: Request, model: type[M]) -> M | JSONResponse:
@@ -243,3 +248,44 @@ async def deny(
         return _reply(200, {"record_id": str(record_id), "investigation_id": str(investigation_id)})
 
     return await _handle(request, credentials, decision=True, work=work)
+
+
+@router.post("/approvals/{approval_id}/execute")
+async def execute(
+    approval_id: UUID,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> JSONResponse:
+    """Execute an approval once. Approvers only. Verifies and, if needed, alerts before it answers.
+
+    A second call returns the first execution and finishes any verification or alert that a
+    crash left undone; it never runs the action again.
+    """
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        if operator.role is not operators.Role.APPROVER:
+            return _refusal(ApprovalRefused("forbidden"))
+        body = await _read(request, ExecuteRequest)
+        if isinstance(body, JSONResponse):
+            return body
+        done = await resources.executor.execute(operator, approval_id, body.approval_token)
+        return _reply(200, done)
+
+    return await _handle(request, credentials, decision=True, work=work)
+
+
+@router.get("/approvals/{approval_id}/execution")
+async def execution(
+    approval_id: UUID,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> JSONResponse:
+    """Show an approval's execution, verification and alert. Strictly read-only.
+
+    It never verifies and never alerts; only ``execute`` resumes an unfinished step.
+    """
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        return _reply(200, await executor.status(resources.sessions, operator.org_id, approval_id))
+
+    return await _handle(request, credentials, decision=False, work=work)
