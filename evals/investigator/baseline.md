@@ -1,6 +1,6 @@
 # Investigator eval: fake / deterministic-1
 
-**own synthetic set, written by the same author as the prompt; small n; not a benchmark.** Golden set `golden_v1`, prompt `investigator_v1`. Numbers are counts on this set only.
+**own synthetic set, written by the same author as the prompt; small n; not a benchmark.** Golden set `golden_v1`, prompt `investigator_v2`. Numbers are counts on this set only.
 
 Runs: 86 investigator calls (86 live, 0 from cache). Runs with no answer from the model: 0.
 
@@ -47,4 +47,4 @@ Compare invariance with the noise floor: a model that disagrees with itself on a
 
 ## Tokens
 
-Input 65874, output 6981 over 86 runs (estimates: the fake provider counts 4 characters per token).
+Input 80674, output 6981 over 86 runs (estimates: the fake provider counts 4 characters per token).

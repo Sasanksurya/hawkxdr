@@ -46,6 +46,9 @@
   - [x] 5d default Groq model is now `openai/gpt-oss-120b` (`llama-3.3-70b-versatile` is gone from
     Groq); first live eval committed as `evals/investigator/baseline-live.json`; `docs/EVALS.md`
     live rows filled
+  - [x] 5e `available_actions` header line from the same code as the fit check and severity
+    rule (`actions.available`, `severity_allows`), prompt `investigator_v2`; v2 live not yet
+    measured (`docs/INVESTIGATOR.md`, `docs/EVALS.md`)
 - [ ] 6 Approve/execute/verify/audit
 - [ ] 7 React console
 - [ ] 8 Simulator + red team + CI security
@@ -376,3 +379,19 @@ Resolved from 5c: "no live number exists yet" (one run, `openai/gpt-oss-120b`, `
 - `baseline-live.json` is compared only by hand (`compare --baseline`); `make eval-investigator`
   still compares the fake run with the fake baseline.
 - CI changes for 5d have not run on GitHub (not pushed).
+
+## Open after 5e
+
+- **Does v2 reduce `downgraded_no_fit`? Not measured.** Run `make eval-investigator-live` once and
+  compare with `baseline-live.json` (v1: 42 of 86 downgraded for no fit). The fake numbers are
+  unchanged and prove nothing about this.
+- A model can still choose outside the line; code downgrades it as before. State can change
+  between the context and the decision, so a listed action can still fail its check.
+- `no_action` and `monitor` are hidden on high and critical incidents, so a model that thinks
+  such an incident is benign must pick `escalate_to_human`; whether that raises over-escalation on
+  clear cases is part of the live measurement.
+- Availability adds up to 4 small queries per investigation (not measured for load).
+- `make eval-investigator-cost` is an upper bound (it assumes all seven actions are listed).
+- The prompt now holds a numbered rule list renumbered from v1 (2 became the `available_actions`
+  rule); v1 is kept unchanged.
+- CI changes for 5e have not run on GitHub (not pushed).

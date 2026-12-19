@@ -10,6 +10,7 @@ from evals.investigator.records import PlannedRun, run_key
 from hawkxdr.alerts.pseudonyms import Pseudonymizer
 from hawkxdr.investigator import prompt
 from hawkxdr.investigator.context import Facts, build_context
+from hawkxdr.investigator.schema import Action
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +81,10 @@ def estimate(
             cached += 1
             continue
         todo += 1
-        text = build_context(_facts(run), pseudonyms, max_context_bytes).text
+        # No database here: the full action list is the longest the line can be (an upper bound).
+        text = build_context(
+            _facts(run), pseudonyms, max_context_bytes, available=tuple(Action)
+        ).text
         tokens += math.ceil((len(current.text) + len(text)) / 3)
     seconds = todo * delay + judge_scope_runs * judge_delay
     return Estimate(len(runs), cached, todo, judge_scope_runs, tokens, todo * max_output, seconds)

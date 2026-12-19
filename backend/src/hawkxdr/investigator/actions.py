@@ -177,3 +177,27 @@ async def fit(factory: SessionFactory, facts: Facts, action: Action) -> Fit:
     if action is Action.ENABLE_GUARD_BLOCK_MODE:
         return await _guard_fit(factory, facts)
     return Fit(False)
+
+
+def severity_allows(facts: Facts, action: Action) -> bool:
+    """Return False when ``action`` is too quiet for the incident's severity.
+
+    A pure rule on facts known before the model answers. ``choose_action`` and ``available`` both
+    call it, so the rule has one definition.
+    """
+    return not (action in QUIET and facts.severity in SERIOUS)
+
+
+async def available(factory: SessionFactory, facts: Facts) -> tuple[Action, ...]:
+    """Return the actions that pass every code rule knowable before the model answers.
+
+    It asks the same two checks ``choose_action`` runs afterwards (``severity_allows`` and
+    ``fit``), in the order of the closed ``Action`` list. Rules that need the model's answer
+    (confidence, citations) are not applied. The result is names only, never a target; state may
+    change before the decision, so ``choose_action`` checks again.
+    """
+    chosen: list[Action] = []
+    for action in Action:
+        if severity_allows(facts, action) and (await fit(factory, facts, action)).fits:
+            chosen.append(action)
+    return tuple(chosen)

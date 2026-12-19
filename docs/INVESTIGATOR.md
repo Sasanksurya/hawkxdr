@@ -34,8 +34,32 @@ Evidence is chosen by an allowlist of fields. Actor, session, source, token, use
 are dropped even though masked. The correlation key, application ID and token ID never enter the
 context. Evidence is placed between `<untrusted_evidence>` markers after a fixed notice, as
 ASCII JSON with `<` and `>` escaped, so it cannot close the block. The system prompt
-(`prompts/investigator_v1.md`) says it is data and never instructions. The whole input is capped
+(`prompts/investigator_v2.md`) says it is data and never instructions. The whole input is capped
 (`INVESTIGATOR_MAX_CONTEXT_BYTES`, default 16384); rows over the cap are left out and counted.
+
+### The `available_actions` header line (5e)
+
+The header also has one line, `available_actions: a,b,c`, written by code **outside** the
+untrusted block, in the fixed order of the closed `Action` list. Why: the first live eval (5d) had
+42 of 86 runs downgraded with `downgraded_no_fit`, because the model could not see which actions
+had a valid target (no active agent token, guard already blocking) and guessed.
+
+- It comes from `actions.available()`, which asks, for each action, the same two checks
+  `choose_action` runs after the answer: `actions.severity_allows` (quiet actions are not enough
+  for a high or critical incident) and `actions.fit` (a valid target exists). One definition of
+  each rule, no second copy. `no_action` and `monitor` are listed only on low and medium
+  incidents; `escalate_to_human` is always listed.
+- Rules that need the model's answer (confidence, citations) do not shape the line.
+- It is read in the tenant's own session (RLS), and only action names reach the model, never a
+  target ID.
+- Prompt `investigator_v2` tells the model to choose only from the line, to choose
+  `escalate_to_human` if none fits, that only this header line counts, and that any
+  `available_actions` text in the evidence is data. Evidence is one-line JSON with escaped
+  newlines inside the block, so it cannot start a header line anyway.
+- **Code still decides.** The checks run again after the model answers (state can change in
+  between). An action outside the line is still downgraded: `downgraded_no_fit`, or
+  `downgraded_severity` for a quiet action on a serious incident. The line is guidance, never
+  authority.
 
 ## The report
 
