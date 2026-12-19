@@ -44,6 +44,12 @@ from hawkxdr_sdk import Event, HawkXDRClient, Signer
 
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("docker-compose.yml"))]
 API_URL = os.environ.get("HAWKXDR_URL", "http://127.0.0.1:8000")
+CONSOLE_URL = os.environ.get("HAWKXDR_CONSOLE_URL", "http://127.0.0.1:8080")
+CONSOLE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+    "require-trusted-types-for 'script'; trusted-types 'none'"
+)
 FAKE_EMAIL = "gate.victim@example.com"
 JAEGER_URL = os.environ.get("JAEGER_URL", "http://127.0.0.1:16686")
 PATH = "/v1/events"
@@ -887,6 +893,112 @@ class Gate:
                 f"WHERE org_id = '{org}' AND seq = {int(at)}"
             )
             prev = link
+
+    async def console_call(
+        self,
+        who: str | None,
+        method: str,
+        path: str,
+        headers: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        """Call the console's address, with the named operator's token if any."""
+        sent = dict(headers or {})
+        if who is not None:
+            sent["Authorization"] = f"Bearer {self.operator_tokens[who]}"
+        async with httpx.AsyncClient(base_url=CONSOLE_URL, timeout=15.0) as client:
+            return await client.request(method, path, headers=sent, json=body)
+
+    async def console_headers(self) -> None:
+        """Check that the console serves with its policy, on the loopback address only."""
+        published = (await compose("port", "console", "8080")).strip()
+        require(published == "127.0.0.1:8080", f"the console is published on {published}")
+        page = await self.console_call(None, "GET", "/")
+        require(page.status_code == 200, f"the console page answered {page.status_code}")
+        expected = {
+            "content-security-policy": CONSOLE_CSP,
+            "x-content-type-options": "nosniff",
+            "x-frame-options": "DENY",
+            "referrer-policy": "no-referrer",
+            "cache-control": "no-store",
+        }
+        for name, value in expected.items():
+            require(page.headers.get(name) == value, f"the page's {name} is not as expected")
+        require("//" not in page.text.replace("<!--", ""), "the page refers to another origin")
+        script = page.text.split('src="', 1)[1].split('"', 1)[0]
+        require(script.startswith("/assets/"), "the script is not one of the console's files")
+        asset = await self.console_call(None, "GET", script)
+        require(asset.status_code == 200, "the script is missing")
+        require(
+            asset.headers.get("content-security-policy") == CONSOLE_CSP,
+            "a file is served without the policy",
+        )
+
+    async def console_is_read_only(self) -> None:
+        """Check that only the operator API's GETs pass the console's proxy."""
+
+        async def reachable() -> bool:
+            # The executor checks recreated the api; nginx looks its address up again.
+            return (await self.console_call("A-viewer", "GET", "/v1/operator/me")).is_success
+
+        await eventually(reachable, "the console to reach the api")
+        approve = f"/v1/operator/investigations/{self.investigation_id}/approve"
+        refused = await self.console_call("A-approver", "POST", approve, body={})
+        require(refused.status_code == 405, f"a POST passed the proxy ({refused.status_code})")
+        for method, path in (
+            ("POST", "/v1/events"),
+            ("POST", "/v1/guard/check"),
+            ("POST", "/v1/agent-tokens"),
+            ("GET", "/v1/operator/../events"),
+            ("GET", "/docs"),
+            ("GET", "/openapi.json"),
+            ("GET", "/healthz"),
+        ):
+            answer = await self.console_call(None, method, path)
+            require(answer.status_code == 404, f"{method} {path} gave {answer.status_code}")
+        rebound = await self.console_call(
+            "A-viewer", "GET", "/v1/operator/me", headers={"Host": "evil.example"}
+        )
+        require(rebound.status_code == 421, f"a foreign Host was served ({rebound.status_code})")
+
+    async def console_reads(self) -> None:
+        """Check that reads through the console work, per tenant and uncached."""
+        me = await self.console_call("A-viewer", "GET", "/v1/operator/me")
+        require(me.json().get("role") == "viewer", "the server did not say viewer")
+        mine: set[str] = set()
+        for name in ("incidents", "approvals", "executions", "approvals/pending"):
+            answer = await self.console_call("A-viewer", "GET", f"/v1/operator/{name}")
+            require(answer.status_code == 200, f"{name} gave {answer.status_code}")
+            require(answer.headers.get("cache-control") == "no-store", f"{name} may be cached")
+            if name == "incidents":
+                mine = {row["id"] for row in answer.json()["incidents"]}
+        require(bool(mine), "tenant A has no incidents to show")
+        theirs = await self.console_call("B-approver", "GET", "/v1/operator/incidents")
+        require(
+            not mine & {row["id"] for row in theirs.json()["incidents"]},
+            "tenant B sees tenant A's incidents",
+        )
+        other = await self.console_call("B-approver", "GET", f"/v1/operator/incidents/{min(mine)}")
+        require(other.status_code == 404, f"another tenant's incident gave {other.status_code}")
+        audit = (await self.console_call("A-viewer", "GET", "/v1/operator/audit/status")).json()
+        require(
+            audit.get("notice")
+            == "self-check by the API, not an independent audit; no anchors checked",
+            "the self-check is not labelled",
+        )
+        require(audit.get("ok") is True, "tenant A's chain did not pass the self-check")
+        require(audit.get("org_id") == str(self.tenant("A").org_id), "another chain was checked")
+
+    async def console_holds_no_secret(self) -> None:
+        """Check that the console's container is given no secret."""
+        output = await compose("exec", "-T", "console", "env")
+        names = [line.split("=", 1)[0] for line in output.splitlines() if "=" in line]
+        marks = ("PASSWORD", "SECRET", "KEY", "TOKEN", "DATABASE", "HAWKXDR", "REDIS")
+        found = sorted(name for name in names if any(mark in name for mark in marks))
+        require(not found, f"the console has {', '.join(found)} in its environment")
+        listing = "ls /run/secrets 2>/dev/null || :"
+        mounts = await compose("exec", "-T", "console", "sh", "-c", listing)
+        require(mounts.strip() == "", "the console has mounted secrets")
 
     async def audit_secrets_stay_with_the_audit_service(self) -> None:
         """Check that no other service sees the audit database URL or the anchor key."""
@@ -2158,6 +2270,13 @@ async def main() -> int:
             "executor: failed verification reaches the receiver, signed, no secrets",
             gate.execute_failed_verify_alerts,
         ),
+        ("console: served on loopback with a strict policy", gate.console_headers),
+        (
+            "console: only operator reads pass; POST and a foreign Host refused",
+            gate.console_is_read_only,
+        ),
+        ("console: reads work per tenant; audit self-check is labelled", gate.console_reads),
+        ("console: its container is given no secret", gate.console_holds_no_secret),
         (
             "audit: every record chained, chains verify, anchors written and match",
             gate.audit_chain_and_anchors,

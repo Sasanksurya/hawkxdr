@@ -544,3 +544,22 @@ scale and reliability (9).
 | **Rows are deleted, partitions are not dropped** | Drop old partitions | A partition mixes organizations, held and unheld rows, and only the owner can drop one |
 | **The approver/executor role split is left to stage 9** | Build it with this role | It changes the API process layout and is unrelated to pruning (Stage 6c, item 3) |
 
+## Stage 7a: operator console, read-only
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **Six new GET endpoints** (`me`, `incidents`, `incidents/{id}`, `approvals`, `executions`, `audit/status`) on the operator API | Show only what the five existing endpoints give | Without them there is no role from the server, no incident view, no history and no audit status. |
+| **Audit status is the API checking its own organization's chain**, in one read-only `REPEATABLE READ` tenant session as `hawkxdr_app`, labelled "self-check by the API, not an independent audit; no anchors checked". `verify_org` is reused; the cross-organization `verify()` and the audit role stay with the CLI | Give the API the audit URL or role; let the audit service write results to a table; no audit view | The 6c rule holds unchanged: only the audit service has the audit URL and anchor key. A result table would give the read-only role write access. A self-check cannot see a rewritten chain or a cut tail, so it must say so. |
+| **At most 5,000 records per check and 6 checks a minute per organization**; a longer chain answers `checked: false` | Walk any length | The walk grows with the chain and runs in a request. "Not checked" must never look like a pass. |
+| **Keyset paging, `(time DESC, id ASC)`, 50 by default, 100 at most; a larger limit is refused** | Offset paging; clamp the limit | Offsets skip and repeat rows while new ones arrive. Refusing matches how lifetimes are handled. |
+| **Query parameters are parsed by hand, after authentication, with closed error codes** | FastAPI query parameters | The framework answers unauthenticated callers and echoes their input. |
+| **Actions that fit now are computed when viewed**, and labelled so | Store what the model was offered (migration, investigator change) | No schema change in a read-only stage. It can differ from the offer; the page says so. |
+| **The Decide panel is the only role-gated part**; it builds CLI commands from an ID and a hash it checks itself and removes anything token-shaped from labels | No panel; show commands to all | Deciding is 7b. Hiding it is presentation: viewers can read the same data, and the server refuses their decisions. |
+| **The token lives in a private field of one object**, not in React state; forgotten on sign out, reload, idle, expiry, `401` and `pagehide` | Session storage; a cookie | Anything stored outlives the reason to have it, and a cookie would bring CSRF. Without `pagehide` the back button could restore a signed-in page. |
+| **Idle timeout is a build argument**, 15 minutes, 1 to 60 | A runtime config file or endpoint | One static bundle and no extra request. Changing it needs a rebuild. |
+| **nginx (unprivileged) serves and proxies on one origin; only `GET /v1/operator/*` passes** | CORS on the API; serve files from the API; Caddy | No CORS to get wrong, the API image and environment are unchanged, and the console cannot be used to write even if it were subverted. |
+| **One failed-login bucket for all console users** (the proxy is the peer) | Trust a forwarded address from the proxy | 6b decided the peer address is never taken from a header. Loopback only, so accepted. |
+| **Runtime dependencies are React and React DOM only**; exact versions; `npm ci --ignore-scripts` everywhere; no router, state or UI library | A UI kit, a router, a query library | Each is code that can read the token. Views change in memory, so the URL never carries anything. |
+| **TypeScript 6.0, not 7** | 7.1 | `typescript-eslint` supports below 6.1. |
+| **`npm audit` fails on any advisory in what ships, and on high or critical in the build and test tools** | Fail on every advisory; runtime only | A low advisory in a test tool with no fix must not block every change. |
+| **Base images and actions pinned by tag**, as the other Dockerfiles and workflows do | Digests | One convention for the repository. |

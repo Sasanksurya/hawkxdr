@@ -1,0 +1,105 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+}
+body {
+  margin: 0;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid GrayText;
+}
+header h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+nav {
+  display: flex;
+  gap: 0.25rem;
+  flex: 1;
+}
+nav button[aria-current="page"] {
+  font-weight: bold;
+  border-bottom: 2px solid Highlight;
+}
+main {
+  padding: 1rem;
+}
+.signin {
+  max-width: 28rem;
+  margin: 3rem auto;
+}
+.signin label {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+.heading,
+.filters {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.5rem 0;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid GrayText;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: LinkText;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+.field {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) 1fr;
+  gap: 0.5rem;
+}
+dt {
+  font-weight: 600;
+}
+dd {
+  margin: 0;
+}
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.untrusted,
+.decide {
+  border: 1px solid GrayText;
+  border-radius: 4px;
+  padding: 0 0.75rem 0.75rem;
+  margin: 0.75rem 0;
+}
+.untrusted {
+  border-style: dashed;
+}
+.note {
+  color: GrayText;
+}
+.error {
+  color: #c0392b;
+}
+.warning {
+  border-left: 4px solid #b9770e;
+  padding-left: 0.5rem;
+}

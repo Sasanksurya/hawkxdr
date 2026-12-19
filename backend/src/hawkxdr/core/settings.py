@@ -204,6 +204,10 @@ class OperatorSettings(_EnvSettings):
     operator_rate_decisions_per_minute: int = Field(default=10, ge=1, le=100_000)
     # Failed operator authentications per minute from one direct peer address.
     operator_rate_failed_auth_per_minute: int = Field(default=20, ge=1, le=100_000)
+    # The audit self-check walks a whole chain: its limit is per organization, and a longer
+    # chain than the maximum is not walked in a request (use `hawkxdr-admin audit-verify`).
+    operator_rate_audit_per_minute: int = Field(default=6, ge=1, le=1_000)
+    audit_status_max_records: int = Field(default=5000, ge=1, le=100_000)
 
     @model_validator(mode="after")
     def _defaults_within_max(self) -> Self:

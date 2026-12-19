@@ -6,7 +6,7 @@ RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy ../evals
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
 .PHONY: up down roles migrate gate bench-guard test lint typecheck fmt policy eval \
-	eval-investigator eval-investigator-cost eval-investigator-live
+	eval-investigator eval-investigator-cost eval-investigator-live console-check
 
 up:
 	$(COMPOSE) up -d --build
@@ -33,6 +33,16 @@ bench-guard:
 
 test:
 	$(UV) pytest
+
+# The console: the same five steps as the CI job. Needs Node 22.
+console-check:
+	cd console && npm ci --ignore-scripts --no-audit
+	cd console && npm run typecheck
+	cd console && npm run lint
+	cd console && npm test
+	cd console && npm run build
+	cd console && npm audit --omit=dev --audit-level=low
+	cd console && npm audit --audit-level=high
 
 policy:
 	$(OPA) fmt --diff --fail /policies

@@ -209,6 +209,8 @@ services:
       OPERATOR_RATE_READS_PER_MINUTE: ${OPERATOR_RATE_READS_PER_MINUTE:-120}
       OPERATOR_RATE_DECISIONS_PER_MINUTE: ${OPERATOR_RATE_DECISIONS_PER_MINUTE:-10}
       OPERATOR_RATE_FAILED_AUTH_PER_MINUTE: ${OPERATOR_RATE_FAILED_AUTH_PER_MINUTE:-20}
+      OPERATOR_RATE_AUDIT_PER_MINUTE: ${OPERATOR_RATE_AUDIT_PER_MINUTE:-6}
+      AUDIT_STATUS_MAX_RECORDS: ${AUDIT_STATUS_MAX_RECORDS:-5000}
       EXECUTOR_VERIFY_MAX_WAIT_SECONDS: ${EXECUTOR_VERIFY_MAX_WAIT_SECONDS:-30}
       EXECUTOR_VERIFY_MARGIN_SECONDS: ${EXECUTOR_VERIFY_MARGIN_SECONDS:-1}
       EXECUTOR_ALERT_ATTEMPTS: ${EXECUTOR_ALERT_ATTEMPTS:-3}
@@ -229,6 +231,28 @@ services:
       migrate:
         condition: service_completed_successfully
     stop_grace_period: 30s
+    restart: unless-stopped
+
+  # Stage 7a: the read-only operator console. Static files, and a proxy that passes only the
+  # operator API's GETs to `api`. It is given no environment, and no secret.
+  console:
+    image: hawkxdr-console:local
+    build:
+      context: ../console
+      args:
+        VITE_IDLE_TIMEOUT_MINUTES: ${CONSOLE_IDLE_TIMEOUT_MINUTES:-15}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_started
     restart: unless-stopped
 
   relay:
