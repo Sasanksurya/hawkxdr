@@ -7,6 +7,8 @@ export interface Me {
   role: string;
   token_expires_at: string;
   token_expires_in_seconds: number;
+  /** Absent counts as true: then this console offers no approval. */
+  execute_requires_different_operator?: boolean;
 }
 
 export interface Incident {
@@ -67,6 +69,8 @@ export interface InvestigationView {
 export interface InvestigationDetail extends InvestigationView {
   notice: string;
   report: Record<string, unknown> | null;
+  /** The stored target's name and how many things acting on it would change now. */
+  target_detail: { name: string | null; count: number } | null;
   history: {
     kind: string;
     operator: string;
@@ -80,6 +84,7 @@ export interface Decision {
   record_id: string;
   decision: string;
   investigation_id: string;
+  approval_id: string | null;
   action: string;
   operator: string;
   operator_role: string;
@@ -114,6 +119,8 @@ export interface ExecutionDetail {
   executed_at: string;
   verify: { state: string; outcome: string | null; detail: unknown; at: string | null };
   alert: { state: string; outcome: string | null; detail: unknown };
+  /** Set by execute only: this approval had already run, and this is that first result. */
+  replayed?: boolean;
 }
 
 export interface Finding {

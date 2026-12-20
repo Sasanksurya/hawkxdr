@@ -34,8 +34,14 @@ _VERDICTS = ("verify_passed", "verify_failed")
 _ALERTS = ("alert_sent", "alert_failed")
 
 
-async def me(factory: SessionFactory, operator: VerifiedOperator) -> dict[str, Any]:
-    """Return who the token proves, and how long it has left by the database clock."""
+async def me(
+    factory: SessionFactory, operator: VerifiedOperator, *, require_different_operator: bool
+) -> dict[str, Any]:
+    """Return who the token proves and how long it has left, and the one execution rule.
+
+    ``require_different_operator`` lets the console know, before it approves, that it could not
+    execute what it approved. The expiry is by the database clock.
+    """
     async with tenant_session(factory, operator.org_id) as session:
         found = (
             await session.execute(
@@ -52,6 +58,7 @@ async def me(factory: SessionFactory, operator: VerifiedOperator) -> dict[str, A
         "role": operator.role.value,
         "token_expires_at": found[0].isoformat(),
         "token_expires_in_seconds": max(int(found[1]), 0),
+        "execute_requires_different_operator": require_different_operator,
     }
 
 

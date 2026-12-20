@@ -289,6 +289,16 @@ async def list_pending(factory: SessionFactory, org_id: UUID) -> list[dict[str, 
     return result
 
 
+def _stored_target(row: Investigation) -> Target | None:
+    """Return the investigation's target, or ``None`` if it has none or it cannot be read."""
+    if row.target is None:
+        return None
+    try:
+        return Target(TargetKind(row.target["kind"]), UUID(row.target["id"]))
+    except (KeyError, ValueError):
+        return None
+
+
 async def show(factory: SessionFactory, org_id: UUID, investigation_id: UUID) -> dict[str, Any]:
     """Return one investigation with its reason code, candidates and decision history."""
     async with tenant_session(factory, org_id) as session:
@@ -316,11 +326,14 @@ async def show(factory: SessionFactory, org_id: UUID, investigation_id: UUID) ->
                 .order_by(ApprovalRecord.seq)
             )
         ]
+        stored = _stored_target(row)
+        target_detail = None if stored is None else await actions.describe(session, stored)
     evaluation = await _evaluate(factory, org_id, row, (incident[0], incident[1]), decided)
     return _view(row, evaluation) | {
         "notice": NOTICE,
         "report": row.report,
         "history": history,
+        "target_detail": target_detail,
     }
 
 

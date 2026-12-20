@@ -18,19 +18,27 @@ from hawkxdr.approvals.operators import Role, VerifiedOperator
 from hawkxdr.audit import tenant_check, verify
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import (
+    AgentToken,
+    ApiKey,
+    Application,
     Approval,
     ApprovalRecord,
     Event,
     Execution,
     IncidentRecord,
     OperatorToken,
+    Organization,
 )
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.pagination import Cursor, CursorInvalid
 from hawkxdr.core.settings import ApiSettings
+from hawkxdr.guard.base import Enforcement
+from hawkxdr.investigator.actions import Target, TargetKind
 from hawkxdr.investigator.schema import Action
+from hawkxdr.tenants import guard_settings
 from tests.conftest import Postgres, Tenant, client_for
 from tests.test_approvals import (
+    active_ids,
     approve,
     auth,
     consume,
@@ -39,7 +47,7 @@ from tests.test_approvals import (
     revoke_case,
 )
 from tests.test_audit import add_denials, tamper
-from tests.test_investigator import add_token, make_incident
+from tests.test_investigator import add_token, add_tool, make_incident
 
 BASE = "/v1/operator"
 LISTS = ("incidents", "approvals", "executions")
@@ -149,6 +157,16 @@ async def test_me_reports_the_role_and_expiry_the_server_knows(
     assert body["org_id"] == str(tenant.org_id)
     assert 500 < body["token_expires_in_seconds"] <= 600
     assert datetime.fromisoformat(body["token_expires_at"]).tzinfo is not None
+    assert body["execute_requires_different_operator"] is False
+
+
+async def test_me_says_when_a_different_operator_must_execute(
+    factory: SessionFactory, tenant: Tenant, api_settings: ApiSettings
+) -> None:
+    _, raw = await make_operator(factory, tenant, Role.APPROVER)
+    strict = api_settings.model_copy(update={"executor_require_different_operator": True})
+    async with client_for(strict) as http:
+        assert (await get(http, raw, "me"))["execute_requires_different_operator"] is True
 
 
 async def test_the_only_operator_writes_are_the_three_decisions(api_settings: ApiSettings) -> None:
@@ -165,6 +183,156 @@ async def test_the_only_operator_writes_are_the_three_decisions(api_settings: Ap
         ("post", f"{BASE}/investigations/{{investigation_id}}/deny"),
         ("post", f"{BASE}/approvals/{{approval_id}}/execute"),
     }
+
+
+# --- the target's name, for the person deciding ------------------------------------------------
+
+
+async def target_detail(
+    factory: SessionFactory,
+    tenant: Tenant,
+    client: httpx.AsyncClient,
+    raw: str,
+    action: Action,
+    target: Target | None,
+    **changes: Any,
+) -> tuple[Any, str]:
+    """Return the ``target_detail`` of a new investigation, and the whole answer as text."""
+    incident_id, _ = await make_incident(factory, tenant)
+    investigation_id = await make_investigation(
+        factory, tenant, incident_id, action, target, **changes
+    )
+    body = await get(client, raw, f"investigations/{investigation_id}")
+    return body["target_detail"], json.dumps(body)
+
+
+async def test_every_target_kind_is_named_and_counted(
+    factory: SessionFactory, tenant: Tenant, client: httpx.AsyncClient
+) -> None:
+    _, raw = await make_operator(factory, tenant, Role.VIEWER)
+    first = await add_token(factory, tenant)
+    await add_token(factory, tenant)
+    gone = await add_token(factory, tenant, revoked=True)
+    tool = await add_tool(factory, tenant, "files", "delete")
+    blocked = await add_tool(factory, tenant, "shell", "run", status="blocked")
+    active = len(await active_ids(factory, tenant))  # the two above and one seeded
+    expected: list[tuple[Action, TargetKind, UUID, str, int]] = [
+        (Action.REVOKE_AGENT_TOKENS, TargetKind.APP_TOKENS, tenant.app_id, "app", active),
+        (Action.REVOKE_AGENT_TOKENS, TargetKind.AGENT_TOKEN, first, "app", 1),
+        (Action.REVOKE_AGENT_TOKENS, TargetKind.AGENT_TOKEN, gone, "app", 0),
+        (Action.BLOCK_MCP_TOOL, TargetKind.MCP_TOOL, tool, "files/delete", 1),
+        (Action.BLOCK_MCP_TOOL, TargetKind.MCP_TOOL, blocked, "shell/run", 0),
+    ]
+    await guard_settings.change(factory, tenant.org_id, "t", enforcement=Enforcement.ALERT_ONLY)
+    async with tenant_session(factory, tenant.org_id) as session:
+        org = await session.get_one(Organization, tenant.org_id)
+        expected.append(
+            (Action.ENABLE_GUARD_BLOCK_MODE, TargetKind.ORG, tenant.org_id, org.name, 1)
+        )
+    for action, kind, target_id, name, count in expected:
+        detail, _ = await target_detail(
+            factory, tenant, client, raw, action, Target(kind, target_id)
+        )
+        assert detail == {"name": name, "count": count}, kind
+    detail, _ = await target_detail(
+        factory, tenant, client, raw, Action.DISABLE_API_KEY, None, needs_human=True
+    )
+    assert detail is None
+    await guard_settings.change(factory, tenant.org_id, "t", enforcement=Enforcement.BLOCK)
+    detail, _ = await target_detail(
+        factory,
+        tenant,
+        client,
+        raw,
+        Action.ENABLE_GUARD_BLOCK_MODE,
+        Target(TargetKind.ORG, tenant.org_id),
+    )
+    assert detail["count"] == 0  # already blocking: nothing would change
+
+
+async def test_a_target_that_is_not_an_id_is_not_named_and_does_not_fail(
+    factory: SessionFactory, tenant: Tenant, client: httpx.AsyncClient, postgres: Postgres
+) -> None:
+    _, raw = await make_operator(factory, tenant, Role.VIEWER)
+    incident_id, _ = await make_incident(factory, tenant)
+    investigation_id = await make_investigation(
+        factory, tenant, incident_id, Action.ENABLE_GUARD_BLOCK_MODE, None
+    )
+    await tamper(
+        postgres,
+        (
+            "UPDATE investigations SET target = CAST(:target AS jsonb) WHERE id = :id",
+            {"target": json.dumps({"kind": "org", "id": "not-an-id"}), "id": investigation_id},
+        ),
+    )
+    body = await get(client, raw, f"investigations/{investigation_id}")
+    assert body["target_detail"] is None
+
+
+async def test_another_organizations_names_never_appear(
+    factory: SessionFactory,
+    tenant: Tenant,
+    other_tenant: Tenant,
+    client: httpx.AsyncClient,
+) -> None:
+    """Targets forged to point at another organization are neither named nor counted."""
+    canary = "CANARY-theirs-7f3a"
+    _, raw = await make_operator(factory, tenant, Role.APPROVER)
+    token = await add_token(factory, other_tenant)
+    tool = await add_tool(factory, other_tenant, f"{canary}-server", f"{canary}-tool")
+    async with tenant_session(factory, other_tenant.org_id) as session:
+        (await session.get_one(Organization, other_tenant.org_id)).name = f"{canary}-org"
+        (await session.get_one(Application, other_tenant.app_id)).name = f"{canary}-app"
+        (await session.get_one(ApiKey, other_tenant.key.key_id)).name = f"{canary}-key"
+    theirs = [
+        (Action.REVOKE_AGENT_TOKENS, TargetKind.APP_TOKENS, other_tenant.app_id),
+        (Action.REVOKE_AGENT_TOKENS, TargetKind.AGENT_TOKEN, token),
+        (Action.BLOCK_MCP_TOOL, TargetKind.MCP_TOOL, tool),
+        (Action.ENABLE_GUARD_BLOCK_MODE, TargetKind.ORG, other_tenant.org_id),
+    ]
+    for action, kind, target_id in theirs:
+        detail, text_ = await target_detail(
+            factory, tenant, client, raw, action, Target(kind, target_id)
+        )
+        assert detail == {"name": None, "count": 0}, kind
+        assert canary not in text_
+    detail, text_ = await target_detail(
+        factory, tenant, client, raw, Action.DISABLE_API_KEY, None, needs_human=True
+    )
+    assert detail is None
+    assert canary not in text_
+    for path in ("me", "approvals/pending"):
+        assert canary not in json.dumps(await get(client, raw, path))
+
+
+async def test_the_target_detail_holds_a_name_and_a_count_and_nothing_secret(
+    factory: SessionFactory, tenant: Tenant, client: httpx.AsyncClient
+) -> None:
+    _, raw = await make_operator(factory, tenant, Role.VIEWER)
+    secrets = ("PREFIX-canary", uuid4().hex + uuid4().hex)
+    async with tenant_session(factory, tenant.org_id) as session:
+        session.add(
+            AgentToken(
+                org_id=tenant.org_id,
+                app_id=tenant.app_id,
+                token_prefix=secrets[0],
+                token_hash=secrets[1],
+                tools=["a__b"],
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                created_by="test",
+            )
+        )
+    detail, text_ = await target_detail(
+        factory,
+        tenant,
+        client,
+        raw,
+        Action.REVOKE_AGENT_TOKENS,
+        Target(TargetKind.APP_TOKENS, tenant.app_id),
+    )
+    assert set(detail) == {"name", "count"}
+    for secret in secrets:
+        assert secret not in text_
 
 
 # --- incidents -------------------------------------------------------------------------------

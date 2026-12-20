@@ -111,9 +111,10 @@ describe("what each role sees", () => {
     expect(document.body.textContent).not.toContain("hawkxdr-operator");
   });
 
-  it("offers no control that decides, to anyone", async () => {
-    await openInvestigation("approver");
+  it.each(["viewer", "something else"])("offers no control that decides, to %s", async (role) => {
+    await openInvestigation(role);
     expect(screen.queryByRole("button", { name: /approve|deny|execute/i })).toBeNull();
+    expect(document.querySelector("input, fieldset")).toBeNull();
   });
 });
 

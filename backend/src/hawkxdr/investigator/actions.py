@@ -34,8 +34,10 @@ from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import (
     AgentToken,
     ApiKey,
+    Application,
     McpServer,
     McpTool,
+    Organization,
     TenantGuardSettingsRecord,
 )
 from hawkxdr.core.db.session import tenant_session
@@ -300,6 +302,53 @@ async def snapshot_for(session: AsyncSession, target: Target) -> dict[str, objec
         )
         detail["active"] = found is not None
     return detail
+
+
+async def describe(session: AsyncSession, target: Target) -> dict[str, object]:
+    """Return a target's name and how many things acting on it would change now.
+
+    For a person to read before deciding. Names and a count only: never a token prefix, a hash,
+    key material or a URL. ``name`` is ``None`` when the organization cannot see the target. A
+    name is administrator-chosen, so still untrusted text. It decides nothing.
+    """
+    name: str | None = None
+    count = 0
+    if target.kind is TargetKind.APP_TOKENS:
+        name = await session.scalar(select(Application.name).where(Application.id == target.id))
+        found = await session.scalar(
+            select(func.count())
+            .select_from(AgentToken)
+            .where(AgentToken.app_id == target.id, _active_token(datetime.now(UTC)))
+        )
+        count = found or 0
+    elif target.kind is TargetKind.AGENT_TOKEN:
+        owner = (
+            await session.execute(
+                select(Application.name, _active_token(datetime.now(UTC)))
+                .join(AgentToken, AgentToken.app_id == Application.id)
+                .where(AgentToken.id == target.id)
+            )
+        ).first()
+        if owner is not None:
+            name, count = owner[0], int(owner[1])
+    elif target.kind is TargetKind.MCP_TOOL:
+        tool = (
+            await session.execute(
+                select(McpServer.name, McpTool.name, McpTool.status)
+                .join(McpServer, McpServer.id == McpTool.server_id)
+                .where(McpTool.id == target.id)
+            )
+        ).first()
+        if tool is not None:
+            name, count = f"{tool[0]}/{tool[1]}", int(tool[2] != "blocked")
+    elif target.kind is TargetKind.ORG:
+        name = await session.scalar(select(Organization.name).where(Organization.id == target.id))
+        if name is not None:
+            guard = await session.get(TenantGuardSettingsRecord, target.id)
+            current = None if guard is None else [guard.enforcement, guard.dry_run]
+            count = int(current != [GUARD_BLOCK_ENFORCEMENT, GUARD_BLOCK_DRY_RUN])
+    # No ``api_key``: an investigation never stores one. A person picks it from the candidates.
+    return {"name": name, "count": count}
 
 
 def snapshot_sha256(action: Action, detail: dict[str, object]) -> str:

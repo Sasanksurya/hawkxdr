@@ -64,11 +64,13 @@
     gate checks (`docs/AUDIT.md`). **Pruning moved to 6d.**
   - [x] 6d pruning and retention (`retention-run`, its own database role, dry run first, three
     more gate checks; see `docs/RETENTION.md`)
-- [ ] 7 React console
+- [x] 7 React console
   - [x] 7a read-only console: sign-in with an operator token, incidents, investigations,
     approvals, executions, audit self-check; six read endpoints; four more gate checks
     (`docs/CONSOLE.md`)
-  - [ ] 7b approve, deny, execute and token management
+  - [x] 7b approve, deny and execute from the console, approver only; three `POST` routes in the
+    proxy; `target_detail` and the different-operator flag; four more gate checks. Token and
+    operator management stay in the CLI (out of scope by agreement).
 - [ ] 8 Simulator + red team + CI security
 - [ ] 9 Scale + reliability
 - [ ] 10 Packaging + release
@@ -604,3 +606,32 @@ audit self-check, four more gate checks. Approve, deny, execute and token manage
   `enable_guard_block_mode`).
 - **Why three v2 replies failed the schema is unknown**: rejected text is not kept.
 - One run per prompt, no judge, and the results files record no timestamp.
+
+## Open after 7b
+
+Done in 7b: the console approves, denies and executes for approvers (`docs/CONSOLE.md`), with
+`target_detail`, the different-operator flag and four more gate checks. Token and operator
+management stay in the CLI.
+
+- **Flaky test, found in this stage, older than it:**
+  `tests/test_mcp_gateway.py::test_no_secret_reaches_a_log_a_span_or_an_exception` makes a wrong
+  token by replacing the last two characters with `00`, which changes nothing when the random
+  token already ends in `00` (1 run in 256). It failed once in a single-process run (1601
+  passed, 1 failed). Not changed here: out of this stage's scope.
+- **A tab closed while verification or its alert is pending leaves nobody able to finish it:**
+  the CLI needs the approval token too, and a console approval is never shown.
+- **The token count on screen is not part of what is approved.** A token issued between reading
+  and approving is included.
+- **With `EXECUTOR_REQUIRE_DIFFERENT_OPERATOR` on, approve and execute stay in the CLI.**
+- A live approval the console cannot use blocks a new one for up to 120 s (longer if made with
+  the CLI), unless denied.
+- The proxy waits 120 s for execute; a far larger verify wait needs `console/nginx.conf` raised.
+- The console has no favicon (one `404` in the browser log), and its inputs have no `name`
+  (Chrome notes it). Both are older than this stage or deliberate.
+- Measured before the 7b commit: `make test` 1602 passed in one process (11 min 21 s), and 1602
+  again as three groups run at once (383, 623, 596); console 89 tests; `npm audit` 0
+  vulnerabilities; policy 101/101; lint and `mypy --strict` clean; `make gate` 56/56 (626 s).
+  No migration.
+- The built console was driven in headless Chromium: approve, typed confirm and execute, a
+  double click on approve and on execute, deny, a viewer, no CSP or Trusted Types violation,
+  nothing in web storage, cookies or the URL. It was not tried in a browser by a person.

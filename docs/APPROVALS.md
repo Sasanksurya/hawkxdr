@@ -46,6 +46,10 @@ token**, never from a path or body, and row-level security applies as everywhere
 (`--token-env`, default `HAWKXDR_OPERATOR_TOKEN`), refuses a non-HTTPS API address other than
 localhost, follows no redirects and uses no proxy. Output is JSON with non-ASCII escaped.
 
+The console (`docs/CONSOLE.md`) uses the same endpoints. `GET /v1/operator/me` says
+`execute_requires_different_operator`, and an investigation carries `target_detail` (the target's
+name and how many things it would change): names and counts only.
+
 Responses are `Cache-Control: no-store`. Refusals carry a closed reason code: 403 `forbidden`,
 404 `not_found`, 422 for wrong input (`ttl_out_of_range`, `reason_invalid`, `target_required`,
 `target_not_a_candidate`, `target_not_allowed`), 409 for the state of the investigation (below).
@@ -155,7 +159,8 @@ The CLI takes the **name** of an environment variable for each token and never a
 command line (a name that looks like a token is refused). Same authentication, roles and rate
 limits as 6a: `execute` counts in the decision bucket (10 a minute), `GET` in the read bucket.
 Before the approval token's hash has matched, every refusal is the one answer `refused`; the
-distinct codes (`target_changed`, `stale_*`, `expired`) appear only to a caller who held the token.
+distinct codes (`target_changed`, `stale_*`, `same_operator`) appear only to a caller who held the
+token. An expired or used approval answers `refused`.
 
 ### One transaction
 
