@@ -571,14 +571,17 @@ audit self-check, four more gate checks. Approve, deny, execute and token manage
 - The pending list (from 6a) still evaluates up to 50 investigations on every read.
 - Plain HTTP on the loopback address; TLS in front is 9/10.
 - The console image is pinned by tag, like the others, not by digest.
-- CI changes for 7a (the `console` job) have not run on GitHub (not pushed).
+- The `console` CI job passed on pull request 24.
 - Measured on the 7a commit rebased onto 6d: `make test` 1597 passed in one process (10 min),
   console 32 tests, `npm audit` 0 vulnerabilities, policy 101/101, lint and `mypy --strict`
   clean. One migration head (`0018`); 7a adds no migration.
-- `make gate` on the local stack (database at `0018`): 52/52. The run before it, started right
-  after `make up`, was 41/52: the gateway got `connect_error` to the gate's host-side MCP
-  upstream and later checks failed after it. It passed unchanged on the next run; **cause not
-  found**.
+- `make gate` on the local stack (database at `0018`): 52/52. The run before it was 41/52:
+  its MCP upstream got host port 58935, inside a range Windows had reserved (58854-58953), so
+  Docker Desktop refused the gateway's connection (`connect_error`, then knock-on failures).
+  Reproduced afterwards on the same port.
+- **Open: the gate can fail at random on Windows with Docker Desktop.** It gives its two
+  host-side listeners any free port, without knowing what Windows reserved (about 2% each with
+  the ranges seen; `netsh interface ipv4 show excludedportrange protocol=tcp`). Run it again.
 - The built console was loaded in headless Chrome before the rebase (console files unchanged
   since): no CSP violation, Trusted Types enforced, nothing stored, signed out after leaving the
   page and going back.
