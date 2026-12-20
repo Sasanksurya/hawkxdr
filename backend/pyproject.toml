@@ -69,14 +69,14 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py", "../deploy/bench_guard.py", "../evals", "../simulator/src"]
-mypy_path = "src:../sdk/src:../simulator/src:.."
+files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py", "../deploy/bench_guard.py", "../deploy/security_gate.py", "../evals", "../simulator/src"]
+mypy_path = "src:../sdk/src:../simulator/src:../deploy:.."
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The SDK is imported from source; the server itself never depends on it.
-pythonpath = [".", "../sdk/src", "../simulator/src", ".."]
+pythonpath = [".", "../sdk/src", "../simulator/src", "../deploy", ".."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--strict-markers", "--strict-config"]

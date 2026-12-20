@@ -71,10 +71,12 @@
   - [x] 7b approve, deny and execute from the console, approver only; three `POST` routes in the
     proxy; `target_detail` and the different-operator flag; four more gate checks. Token and
     operator management stay in the CLI (out of scope by agreement).
-- [ ] 8 Simulator + red team + CI security
+- [x] 8 Simulator + red team + CI security
   - [x] 8a attack simulator and red-team scoreboard: `hawkxdr-sim`, `make redteam` on a throwaway
     Compose project, two more gate checks, `docs/REDTEAM.md`
-  - [ ] 8b CI security scanners and `docs/THREAT_MODEL.md`
+  - [x] 8b CI security scanners (`make security`, `.github/workflows/security.yml`, Dependabot),
+    `docs/THREAT_MODEL.md`, `SECURITY.md`, `docs/SECURITY_SCANNING.md`, console on the official
+    nginx image, one more gate check
 - [ ] 9 Scale + reliability
 - [ ] 10 Packaging + release
 
@@ -657,3 +659,25 @@ management stay in the CLI.
 - Docker Desktop does not forward every port a WSL process listens on. The simulator moves an
   unreachable local MCP server to a fresh port (up to three); two full runs had one setup error
   each before that covered every way it shows.
+
+## Open after 8b
+
+- **The security workflow and Dependabot have never run**: nothing is pushed.
+- **Turn on private vulnerability reporting** in the repository settings; `SECURITY.md` points
+  to it. Making the security jobs required is also a repository setting.
+- **`langgraph-sdk` CVE-2026-104873 (HIGH) is ignored until 2027-03-20**: it needs a newer
+  `langgraph` than the pinned 1.0.5. The same upgrade would clear three MEDIUM advisories.
+- **Semgrep's three SQL findings in `retention/engine.py` are ignored until 2027-03-20.** The
+  entries match the flagged lines, not `rules.INCIDENT_CHILDREN`: check both when renewing.
+- **Unfixed advisories** in the images are counted, not failed (API: 2 CRITICAL, 77 HIGH; console:
+  1 CRITICAL, 72 HIGH, measured 2026-12-20). Fixable MEDIUM and LOW stay: in the API image,
+  the `langgraph` family and the base image's `pip`.
+- **Trivy does not check the console's nginx** (an nginx.org package).
+- Not scanned: the third-party Compose images, and `sdk/` and `simulator/` dependencies (no
+  lockfile of their own).
+- `ci.yml`'s `backend` job keeps its checkout credentials, and the older workflows pin actions
+  by tag.
+- Redis has no password inside the Compose network; Jaeger's UI has no login.
+- `docs/ARCHITECTURE.md` still shows finished stages as planned.
+- The OPA version is written in Compose, the Makefile and `ci.yml`; Dependabot updates only the
+  first.

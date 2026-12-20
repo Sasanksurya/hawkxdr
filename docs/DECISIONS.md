@@ -608,3 +608,26 @@ scale and reliability (9).
 | **The gate runs five smoke scenarios and a canary that needs a `MISS` with the guard kill switch on, in their own organizations, recreating nothing** | The full run in the gate | The full run takes its own stack and many minutes. The canary shows the smoke result is not a constant. |
 | **The scoreboard holds counts, IDs of scenarios and rule names; writing one with a secret, UUID or URL fails** | Keep raw responses | It is committed to the repository. |
 
+
+## Stage 8b: CI security scanning and the threat model
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **GitLab `sast-rules` v2.10.3, the MIT Python and JavaScript rules, copied into the repository**, plus five Compose rules of our own | Fetch registry packs at run time; only our own rules | No login, the same rules every run. Semgrep's registry rules may not be redistributed. The Python rules largely repeat ruff's `S` checks |
+| **Compose is checked by project Semgrep rules** | Trivy config; leave it out | Trivy has no Compose checks (verified) |
+| **Scanners are the official images pinned by version and digest in `security/compose.yml`, run by `security/scan.sh` for CI and `make security` alike** | Third-party scan actions; install binaries | One command in both places. Trivy's releases and actions were compromised in March 2026 |
+| **No Docker socket (images are passed as `docker save` files), no network except Trivy's database download, telemetry and version checks off** | Mount the socket; default settings | A bad scanner release then has nothing to reach |
+| **gitleaks, not TruffleHog** | TruffleHog | Its verification sends candidate secrets to providers |
+| **Scanners see an export of the git index and a copy of the history, never the working folder** | Scan the folder with exclusions | No scanner can read `.env`, whatever its own rules are |
+| **The secret scan adds `--diff-merges=remerge`** | gitleaks' default | By default git shows nothing for a merge, so a key typed while resolving a conflict was not found (tried). It needs write access, given to the throwaway history copy only |
+| **One ignore file and one gate script**: reason, owner, expiry at most 180 days; an entry names lines or a package, never a file; expired, unused and incomplete entries fail; ignored findings are printed; inline ignore comments are off | Each tool's ignore file | Semgrep and gitleaks have no owner or expiry, and their ignores are silent |
+| **The gate fails on any secret, and on HIGH or CRITICAL with a fix. No fix: counted, not failed** | Fail on everything | A gate nobody can turn green gets switched off. 72 HIGH and 1 CRITICAL in the console image have no fix |
+| **`cache_key` secrets are passed over only for a whole line of that field and 64 hex characters, one entry per eval file**; other false positives by fingerprint; code findings by their exact source lines | Allow the eval files; allow the rule | Another secret in the same file still fails (tested) |
+| **The console is the official `nginx:1.30.9-trixie` run as uid 101**, with its own main configuration (pid and temporary files in `/tmp`) and no start-up scripts | `nginxinc/nginx-unprivileged:1.31-trixie` with `apt-get upgrade`; keep 1.29 and ignore its findings | The unprivileged images stopped at 1.31.7 and 1.30.6 (19 October 2026), with published nginx advisories fixed only later. The change is one small file, and a gate check covers user, capabilities and filesystem |
+| **`langgraph-sdk` CVE-2026-104873 is ignored for 90 days** | Upgrade `langgraph` now | The fix needs `langgraph` past the version pinned on purpose (5a). The package is never imported |
+| **Semgrep's three SQL findings in `retention/engine.py` are ignored, not rewritten** | Rewrite without f-strings | Only constants are interpolated; values are bound. Retention was not in this stage's scope |
+| **The security workflow pins actions by commit; the other workflows keep tags** | Pin all by commit; tags everywhere | A security job should not be the one a moved tag takes over. Changing the older workflows is separate work |
+| **A weekly run as well as pull requests and `main`** | Only on changes | New advisories appear with no change to the code |
+| **Dependabot: `uv`, `npm`, `docker`, `docker-compose`, `github-actions`, a week's cooldown** | `pip` | `pip` does not update `uv.lock`. The wait gives a bad release time to be found |
+| **A test ties the threat model to the scoreboard and to files and tests that exist** | Trust review | A gap cannot be dropped, and a control cannot cite what is gone |
+| **The secret scan also reads what is staged**, as one commit made in the throwaway history copy | History only; `gitleaks protect` on the working repository | `make security` is run before committing: history alone would pass a key that is about to be committed. The real repository is only read (tried with planted keys) |

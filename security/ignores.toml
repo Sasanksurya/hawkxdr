@@ -1,0 +1,140 @@
+# What the security gate (deploy/security_gate.py) may pass over, and why. docs/SECURITY_SCANNING.md
+# says how to add an entry. Every entry needs scanner, rule, path, reason, owner and expires (at
+# most 180 days ahead), and must say which lines or which package: never a whole file.
+
+# --- secrets: synthetic values --------------------------------------------------------------
+
+[[ignore]]
+scanner = "gitleaks"
+rule = "generic-api-key"
+path = "evals/investigator/baseline.json"
+line_pattern = '^\s*"cache_key": "[0-9a-f]{64}",?$'
+reason = "cache_key is the eval harness's SHA-256 of a synthetic run's inputs, not a credential. Only a line holding exactly that field and 64 hex characters is passed over."
+owner = "Sasanksurya"
+expires = 2027-06-18
+
+[[ignore]]
+scanner = "gitleaks"
+rule = "generic-api-key"
+path = "evals/investigator/baseline-live.json"
+line_pattern = '^\s*"cache_key": "[0-9a-f]{64}",?$'
+reason = "cache_key is the eval harness's SHA-256 of a synthetic run's inputs, not a credential. Only a line holding exactly that field and 64 hex characters is passed over."
+owner = "Sasanksurya"
+expires = 2027-06-18
+
+[[ignore]]
+scanner = "gitleaks"
+rule = "generic-api-key"
+path = "evals/investigator/baseline-live-v2.json"
+line_pattern = '^\s*"cache_key": "[0-9a-f]{64}",?$'
+reason = "cache_key is the eval harness's SHA-256 of a synthetic run's inputs, not a credential. Only a line holding exactly that field and 64 hex characters is passed over."
+owner = "Sasanksurya"
+expires = 2027-06-18
+
+[[ignore]]
+scanner = "gitleaks"
+rule = "private-key"
+path = "backend/tests/data/masking_corpus.json"
+fingerprints = [
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1064",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1068",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1076",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1080",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1088",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1092",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1100",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1104",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1112",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1116",
+    "6456034869baf1f682a6ebbdff1fd525684108c7:backend/tests/data/masking_corpus.json:private-key:1124",
+]
+reason = "Synthetic, truncated private key blocks that test evidence masking."
+owner = "Sasanksurya"
+expires = 2027-06-18
+
+[[ignore]]
+scanner = "gitleaks"
+rule = "generic-api-key"
+path = "backend/tests/data/guard_corpus.json"
+fingerprints = [
+    "c7de16c4bf50f053d5aecc320584b93b6700fd11:backend/tests/data/guard_corpus.json:generic-api-key:59",
+    "c7de16c4bf50f053d5aecc320584b93b6700fd11:backend/tests/data/guard_corpus.json:generic-api-key:63",
+]
+reason = "Made-up provider keys that the guard must block."
+owner = "Sasanksurya"
+expires = 2027-06-18
+
+[[ignore]]
+scanner = "gitleaks"
+rule = "generic-api-key"
+path = "backend/src/hawkxdr/core/settings.py"
+fingerprints = [
+    "db3909824ae108d425c44e8b1e9ee16019087b67:backend/src/hawkxdr/core/settings.py:generic-api-key:407",
+]
+reason = "False positive: a settings field whose bounds are constant names, in an old commit."
+owner = "Sasanksurya"
+expires = 2027-06-18
+
+# --- SQL built from the code's own constants ------------------------------------------------
+
+[[ignore]]
+scanner = "semgrep"
+rule = "python_sql_rule-hardcoded-sql-expression"
+path = "backend/src/hawkxdr/retention/engine.py"
+code = '''
+await session.execute(
+    text(
+        f"SELECT count(*) FILTER (WHERE {rules.releasable('t')}) AS eligible, "  # noqa: S608
+        "count(*) FILTER (WHERE t.status <> 'resolved') AS unresolved, "
+        "count(*) FILTER (WHERE t.status = 'resolved' "
+        f"AND NOT ({rules.undecided('t')})) AS decided "
+        f"FROM public.incidents AS t WHERE t.org_id = :org AND {old}"
+    ),
+    params,
+)
+'''
+reason = "Interpolates only rules.releasable('t'), rules.undecided('t') and a constant category name; every value is a bound parameter."
+owner = "Sasanksurya"
+expires = 2027-03-20
+
+[[ignore]]
+scanner = "semgrep"
+rule = "python_sql_rule-hardcoded-sql-expression"
+path = "backend/src/hawkxdr/retention/engine.py"
+code = '''
+await session.execute(text(f"SELECT 1 {where} FOR UPDATE OF t NOWAIT"), params)
+'''
+reason = "`where` interpolates only a table name from the constant tuple rules.INCIDENT_CHILDREN; organization and incident are bound parameters."
+owner = "Sasanksurya"
+expires = 2027-03-20
+
+[[ignore]]
+scanner = "semgrep"
+rule = "python_sql_rule-hardcoded-sql-expression"
+path = "backend/src/hawkxdr/retention/engine.py"
+code = '''
+result = await session.execute(text(f"DELETE {where}"), params)
+'''
+reason = "`where` interpolates only a table name from the constant tuple rules.INCIDENT_CHILDREN; organization and incident are bound parameters."
+owner = "Sasanksurya"
+expires = 2027-03-20
+
+# --- dependencies with a fix that is not taken yet ------------------------------------------
+
+[[ignore]]
+scanner = "trivy"
+rule = "CVE-2026-104873"
+path = "backend/uv.lock"
+package = "langgraph-sdk"
+reason = "The fix is langgraph-sdk 0.4.4, which the pinned langgraph==1.0.5 does not allow. HawkXDR never imports langgraph_sdk and runs no LangGraph server. Upgrading langgraph is its own task."
+owner = "Sasanksurya"
+expires = 2027-03-20
+
+[[ignore]]
+scanner = "trivy"
+rule = "CVE-2026-104873"
+path = "image:api"
+package = "langgraph-sdk"
+reason = "The fix is langgraph-sdk 0.4.4, which the pinned langgraph==1.0.5 does not allow. HawkXDR never imports langgraph_sdk and runs no LangGraph server. Upgrading langgraph is its own task."
+owner = "Sasanksurya"
+expires = 2027-03-20

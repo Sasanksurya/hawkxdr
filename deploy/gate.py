@@ -1032,6 +1032,21 @@ class Gate:
         mounts = await compose("exec", "-T", "console", "sh", "-c", listing)
         require(mounts.strip() == "", "the console has mounted secrets")
 
+    async def console_is_confined(self) -> None:
+        """Check the running console: not root, no capabilities, a read-only root filesystem."""
+        output = await compose(
+            "exec", "-T", "console", "sh", "-c", "cat /proc/1/status; cat /proc/mounts"
+        )
+        lines = [line.split() for line in output.splitlines()]
+        status = {words[0].rstrip(":"): words[1:] for words in lines if words[:1]}
+        uids = status.get("Uid", [])
+        require(bool(uids) and "0" not in uids, f"the console runs with user IDs {uids}")
+        for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+            value = status.get(name, [""])[0]
+            require(value != "" and int(value, 16) == 0, f"the console's {name} is {value!r}")
+        roots = [words[3].split(",") for words in lines if len(words) > 3 and words[1] == "/"]
+        require(bool(roots) and "ro" in roots[-1], "the console's root filesystem is writable")
+
     async def records_of(self, tenant: Tenant) -> int:
         """Count the organization's approval records: a refused call must add none."""
         return await count(tenant.org_id, "SELECT count(*) FROM approval_records")
@@ -2453,6 +2468,10 @@ async def main() -> int:
         ),
         ("console: reads work per tenant; audit self-check is labelled", gate.console_reads),
         ("console: its container is given no secret", gate.console_holds_no_secret),
+        (
+            "console: runs as non-root, read-only filesystem, no capabilities",
+            gate.console_is_confined,
+        ),
         ("console: a viewer gets 403 on approve, deny and execute", gate.console_viewer_refused),
         ("console: an approver denies, approves and executes", gate.console_approver_decides),
         (

@@ -27,3 +27,6 @@ evals/investigator/results/
 
 # the red team's throwaway Compose project: generated secrets and override
 .redteam/
+
+# security scans: work files and reports
+.security/

@@ -1,0 +1,65 @@
+# Security scans: the same commands as `make security` (docs/SECURITY_SCANNING.md). No secrets, no
+# accounts, no write permission, and no third-party scan action: the scanners are the images
+# pinned by digest in security/compose.yml. Never run this on `pull_request_target`.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # New advisories appear without any change to the code.
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The secret scan reads the whole history.
+          fetch-depth: 0
+      - run: make security-secrets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: security-secrets
+          path: .security/reports
+          # The folder's name starts with a dot.
+          include-hidden-files: true
+
+  sast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make security-sast
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: security-sast
+          path: .security/reports
+          include-hidden-files: true
+
+  # Dependencies, Dockerfiles, the built backend and console images, and their SBOMs.
+  dependencies-and-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make security-deps
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: security-dependencies-and-images
+          path: .security/reports
+          include-hidden-files: true
