@@ -1,4 +1,4 @@
-"""``/v1/operator``: list pending, show, approve, deny, execute. Authenticated by operator token.
+"""``/v1/operator``: decide (approve, deny, execute) and read. Authenticated by operator token.
 
 The organization comes from the verified token and nowhere else. Every failure to authenticate
 is the same 401. Responses are never cached; the approve response carries the approval token,
@@ -20,10 +20,15 @@ from hawkxdr.api import signed
 from hawkxdr.api.ratelimit import RateLimiter, RateLimitUnavailable
 from hawkxdr.api.resources import Resources, get_resources
 from hawkxdr.api.v1.operator.schemas import ApproveRequest, DenyRequest, ExecuteRequest
-from hawkxdr.approvals import operators, service
+from hawkxdr.approvals import operators, service, views
 from hawkxdr.approvals.errors import ApprovalRefused
 from hawkxdr.approvals.operators import VerifiedOperator
+from hawkxdr.audit import tenant_check
+from hawkxdr.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, CursorInvalid
 from hawkxdr.executor import service as executor
+from hawkxdr.guard.base import Severity
+from hawkxdr.incidents import service as incidents
+from hawkxdr.incidents.base import Status
 
 log = structlog.get_logger(__name__)
 MAX_BODY_BYTES = 8192
@@ -36,6 +41,9 @@ _INVALID = frozenset(
         "target_required",
         "target_not_a_candidate",
         "target_not_allowed",
+        "limit_invalid",
+        "cursor_invalid",
+        "filter_invalid",
     }
 )
 
@@ -287,5 +295,154 @@ async def execution(
 
     async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
         return _reply(200, await executor.status(resources.sessions, operator.org_id, approval_id))
+
+    return await _handle(request, credentials, decision=False, work=work)
+
+
+# --- reads for the console --------------------------------------------------------------------
+# Query parameters are read by hand, after authentication, and refused with a closed code: the
+# framework's own error would answer an unauthenticated caller and echo what it sent.
+
+
+def _query(request: Request, *filters: str) -> dict[str, str]:
+    """Return the query parameters, refusing unknown and repeated ones."""
+    allowed = {"limit", "cursor", *filters}
+    found: dict[str, str] = {}
+    for name, value in request.query_params.multi_items():
+        if name not in allowed or name in found:
+            raise ApprovalRefused("filter_invalid")
+        found[name] = value
+    return found
+
+
+def _page(params: dict[str, str]) -> tuple[int, Cursor | None]:
+    raw = params.get("limit")
+    if raw is None:
+        limit = DEFAULT_PAGE_SIZE
+    elif raw.isascii() and raw.isdigit() and len(raw) <= 3 and 1 <= int(raw) <= MAX_PAGE_SIZE:
+        limit = int(raw)
+    else:
+        raise ApprovalRefused("limit_invalid")
+    try:
+        cursor = Cursor.decode(params["cursor"]) if "cursor" in params else None
+    except CursorInvalid:
+        raise ApprovalRefused("cursor_invalid") from None
+    return limit, cursor
+
+
+def _choice[E: (Severity, Status)](params: dict[str, str], name: str, kind: type[E]) -> E | None:
+    if name not in params:
+        return None
+    try:
+        return kind(params[name])
+    except ValueError:
+        raise ApprovalRefused("filter_invalid") from None
+
+
+def _listing(name: str, rows: list[dict[str, Any]], following: str | None) -> JSONResponse:
+    return _reply(200, {name: rows, "next_cursor": following})
+
+
+@router.get("/me")
+async def me(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> JSONResponse:
+    """Say who the token proves: name, role, organization and expiry."""
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        return _reply(200, await views.me(resources.sessions, operator))
+
+    return await _handle(request, credentials, decision=False, work=work)
+
+
+@router.get("/incidents")
+async def incident_list(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> JSONResponse:
+    """List incidents, most recently active first. Filters: ``severity`` and ``status``."""
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        params = _query(request, "severity", "status")
+        limit, cursor = _page(params)
+        rows, following = await incidents.page_incidents(
+            resources.sessions,
+            operator.org_id,
+            severity=_choice(params, "severity", Severity),
+            status=_choice(params, "status", Status),
+            limit=limit,
+            cursor=cursor,
+        )
+        return _listing("incidents", rows, following)
+
+    return await _handle(request, credentials, decision=False, work=work)
+
+
+@router.get("/incidents/{incident_id}")
+async def incident(
+    incident_id: UUID,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> JSONResponse:
+    """Show one incident with masked evidence and its investigations."""
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        return _reply(
+            200,
+            await views.incident_detail(resources.sessions, operator.org_id, incident_id),
+        )
+
+    return await _handle(request, credentials, decision=False, work=work)
+
+
+@router.get("/approvals")
+async def decisions(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> JSONResponse:
+    """List approvals and denials, newest first, with each approval's state."""
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        limit, cursor = _page(_query(request))
+        rows, following = await views.page_decisions(
+            resources.sessions, operator.org_id, limit=limit, cursor=cursor
+        )
+        return _listing("approvals", rows, following)
+
+    return await _handle(request, credentials, decision=False, work=work)
+
+
+@router.get("/executions")
+async def execution_list(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> JSONResponse:
+    """List executions with their verify and alert state, newest first. Strictly read-only."""
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        limit, cursor = _page(_query(request))
+        rows, following = await views.page_executions(
+            resources.sessions, operator.org_id, limit=limit, cursor=cursor
+        )
+        return _listing("executions", rows, following)
+
+    return await _handle(request, credentials, decision=False, work=work)
+
+
+@router.get("/audit/status")
+async def audit_status(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> JSONResponse:
+    """Check the caller's own audit chain. A self-check, not an independent audit."""
+
+    async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
+        settings = resources.settings
+        limiter = RateLimiter(resources.redis, settings.redis_timeout_seconds)
+        hit = await limiter.hit(f"hawkxdr:rl:operator-audit:{operator.org_id}")
+        if hit.count > settings.operator_rate_audit_per_minute:
+            return _limited(hit.retry_after)
+        return _reply(
+            200,
+            await tenant_check.check_own_chain(
+                resources.sessions, operator.org_id, settings.audit_status_max_records
+            ),
+        )
 
     return await _handle(request, credentials, decision=False, work=work)

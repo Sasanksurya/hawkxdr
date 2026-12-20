@@ -62,6 +62,10 @@
   - [x] 6d pruning and retention (`retention-run`, its own database role, dry run first, three
     more gate checks; see `docs/RETENTION.md`)
 - [ ] 7 React console
+  - [x] 7a read-only console: sign-in with an operator token, incidents, investigations,
+    approvals, executions, audit self-check; six read endpoints; four more gate checks
+    (`docs/CONSOLE.md`)
+  - [ ] 7b approve, deny, execute and token management
 - [ ] 8 Simulator + red team + CI security
 - [ ] 9 Scale + reliability
 - [ ] 10 Packaging + release
@@ -553,3 +557,31 @@ role lost `DELETE` on `events`, `event_keys`, `event_processing` and `guard_deci
 - Measured before the 6d commit: 1555 backend tests passed in one process (`make test`, 12 min)
   and again with the test files in reverse order, policy 101/101, lint and `mypy --strict` clean,
   `make gate` 48/48.
+
+## Open after 7a
+
+Done in 7a: the read-only console (`console/`, `docs/CONSOLE.md`), six read endpoints, the
+audit self-check, four more gate checks. Approve, deny, execute and token management are 7b.
+
+- **The audit status in the console is a self-check**, without anchors: a rewritten chain or a
+  cut tail passes. Chains over `AUDIT_STATUS_MAX_RECORDS` are not checked there.
+- **Actions that fit now** are computed when viewed. What the model was offered is not stored.
+- **All console users share one failed-login limit** (the proxy's address).
+- An incident shows at most 100 items and 100 investigations, with no paging for the rest.
+- The pending list (from 6a) still evaluates up to 50 investigations on every read.
+- Plain HTTP on the loopback address; TLS in front is 9/10.
+- The console image is pinned by tag, like the others, not by digest.
+- The `console` CI job passed on pull request 24.
+- Measured on the 7a commit rebased onto 6d: `make test` 1597 passed in one process (10 min),
+  console 32 tests, `npm audit` 0 vulnerabilities, policy 101/101, lint and `mypy --strict`
+  clean. One migration head (`0018`); 7a adds no migration.
+- `make gate` on the local stack (database at `0018`): 52/52. The run before it was 41/52:
+  its MCP upstream got host port 58935, inside a range Windows had reserved (58854-58953), so
+  Docker Desktop refused the gateway's connection (`connect_error`, then knock-on failures).
+  Reproduced afterwards on the same port.
+- **Open: the gate can fail at random on Windows with Docker Desktop.** It gives its two
+  host-side listeners any free port, without knowing what Windows reserved (about 2% each with
+  the ranges seen; `netsh interface ipv4 show excludedportrange protocol=tcp`). Run it again.
+- The built console was loaded in headless Chrome before the rebase (console files unchanged
+  since): no CSP violation, Trusted Types enforced, nothing stored, signed out after leaving the
+  page and going back.

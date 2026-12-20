@@ -15,6 +15,8 @@ from sqlalchemy import func, select
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import IncidentEvidence, IncidentItem, IncidentRecord
 from hawkxdr.core.db.session import tenant_session
+from hawkxdr.core.pagination import Cursor, after, split_page
+from hawkxdr.guard.base import Severity
 from hawkxdr.incidents.base import Status
 from hawkxdr.incidents.patterns import mask_correlation_key
 from hawkxdr.tenants.service import TenantError, clean_actor
@@ -54,7 +56,8 @@ def _json(value: object) -> object:
     return str(value) if isinstance(value, UUID) else value
 
 
-def _record(incident: IncidentRecord) -> dict[str, Any]:
+def record_view(incident: IncidentRecord) -> dict[str, Any]:
+    """Return an incident's fields, with the identifier in its correlation key masked."""
     record = {name: _json(getattr(incident, name)) for name in _FIELDS}
     record["correlation_key"] = mask_correlation_key(incident.correlation_key)
     return record
@@ -69,7 +72,31 @@ async def list_incidents(
         query = query.where(IncidentRecord.status == status.value)
     query = query.order_by(IncidentRecord.last_seen.desc(), IncidentRecord.id).limit(limit)
     async with tenant_session(factory, org_id) as session:
-        return [_record(incident) for incident in await session.scalars(query)]
+        return [record_view(incident) for incident in await session.scalars(query)]
+
+
+async def page_incidents(
+    factory: SessionFactory,
+    org_id: UUID,
+    *,
+    severity: Severity | None,
+    status: Status | None,
+    limit: int,
+    cursor: Cursor | None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Return one page of incidents, most recently active first, and the next page's cursor."""
+    query = select(IncidentRecord).where(IncidentRecord.org_id == org_id)
+    if severity is not None:
+        query = query.where(IncidentRecord.severity == severity.value)
+    if status is not None:
+        query = query.where(IncidentRecord.status == status.value)
+    if cursor is not None:
+        query = query.where(after(IncidentRecord.last_seen, IncidentRecord.id, cursor))
+    query = query.order_by(IncidentRecord.last_seen.desc(), IncidentRecord.id).limit(limit + 1)
+    async with tenant_session(factory, org_id) as session:
+        rows = list(await session.scalars(query))
+        page, following = split_page(rows, limit, lambda row: Cursor(row.last_seen, row.id))
+        return [record_view(incident) for incident in page], following
 
 
 async def show(factory: SessionFactory, org_id: UUID, incident_id: UUID) -> dict[str, Any]:
@@ -91,7 +118,7 @@ async def show(factory: SessionFactory, org_id: UUID, incident_id: UUID) -> dict
                 select(IncidentEvidence).where(IncidentEvidence.incident_id == incident_id)
             )
         }
-        return _record(incident) | {
+        return record_view(incident) | {
             "evidence_notice": EVIDENCE_NOTICE,
             "evidence": [
                 {
