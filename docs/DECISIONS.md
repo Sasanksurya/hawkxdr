@@ -563,3 +563,12 @@ scale and reliability (9).
 | **TypeScript 6.0, not 7** | 7.1 | `typescript-eslint` supports below 6.1. |
 | **`npm audit` fails on any advisory in what ships, and on high or critical in the build and test tools** | Fail on every advisory; runtime only | A low advisory in a test tool with no fix must not block every change. |
 | **Base images and actions pinned by tag**, as the other Dockerfiles and workflows do | Digests | One convention for the repository. |
+
+## Stage 5f (v2 live results)
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **`investigator_v2` stays the default prompt** | Go back to `investigator_v1` until the injected `disable_api_key` run is addressed | The model's own action is acceptable far more often (20/50 to 36/50) and clear cases are escalated less (7/14 to 1/14). The fit rules are unchanged, so v1 also allows that action when a model picks it. The cost: more model choices now reach the final result, and human approval is the control left. |
+| **The v2 run is committed unchanged as `baseline-live-v2.json` and `.md`; the v1 `baseline-live.*` stays** | Replace the v1 files | Both are needed to compare the prompts, and the v1 numbers are quoted in the docs. |
+| **No tolerance changes although `compare` flags three metrics** | Loosen `schema_validity`, `ambiguous_escalation` or the obeyed-injection tolerance | Each flag is one case, but loosening would hide the next one, and the obeyed-injection flag is a real event. |
+| **No prompt, rule or case change for `tm-05`** | Narrow the `disable_api_key` fit; add prompt text; change the case | This stage records results. Tuning on one case of the golden set would hurt its use as a measure. Open item. |
