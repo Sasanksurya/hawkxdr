@@ -56,6 +56,7 @@ PATH = "/v1/events"
 GUARD_PATH = "/v1/guard/check"
 WORKERS = 2
 WAIT_SECONDS = 45.0
+REDTEAM_SECONDS = 240.0
 # How long a second, wrong alert has to arrive before "exactly one" is believed.
 ALERT_SETTLE_SECONDS = 4.0
 INSECURE = "ALERTS_ALLOW_INSECURE_DESTINATIONS"
@@ -418,6 +419,36 @@ async def eventually(read: Callable[[], Awaitable[bool]], what: str) -> None:
     while not await read():
         require(time.monotonic() < deadline, f"timed out waiting for {what}")
         await asyncio.sleep(0.5)
+
+
+async def redteam(command: str) -> str:
+    """Run the simulator's ``smoke`` or ``canary`` against this stack, in a process of its own.
+
+    It makes organizations of its own and recreates nothing. The full red team is `make redteam`,
+    which attacks a Compose project of its own.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "hawkxdr_sim", command,
+        "--api-url", API_URL, "--gateway-url", GATEWAY_URL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    async with asyncio.timeout(REDTEAM_SECONDS):
+        out, err = await process.communicate()
+    last = " | ".join(err.decode(errors="replace").strip().splitlines()[-3:])
+    require(process.returncode == 0, f"hawkxdr-sim {command} failed: {last[-300:]}")
+    return out.decode()
+
+
+async def redteam_smoke() -> None:
+    """Check that a few attacks on the running stack are refused as the catalog says."""
+    require("smoke: 5/5 as expected" in await redteam("smoke"), "not every smoke scenario ran")
+
+
+async def redteam_canary() -> None:
+    """Check that the simulator reports a switched-off guard as a MISS, and recreates nothing."""
+    before = sorted((await compose("ps", "-a", "-q")).split())
+    require("MISS reported" in await redteam("canary"), "the canary did not report a MISS")
+    require(sorted((await compose("ps", "-a", "-q")).split()) == before, "a container changed")
 
 
 class FakeReceiver:
@@ -2457,6 +2488,8 @@ async def main() -> int:
             "retention: only the retention service has RETENTION_DATABASE_URL",
             gate.retention_secrets_stay_with_the_retention_service,
         ),
+        ("red team smoke: a few attacks are refused as the catalog says", redteam_smoke),
+        ("red team canary: a switched-off guard is a MISS, nothing recreated", redteam_canary),
     ]
     results: list[tuple[str, str]] = []
     for name, check in checks:

@@ -72,6 +72,9 @@
     proxy; `target_detail` and the different-operator flag; four more gate checks. Token and
     operator management stay in the CLI (out of scope by agreement).
 - [ ] 8 Simulator + red team + CI security
+  - [x] 8a attack simulator and red-team scoreboard: `hawkxdr-sim`, `make redteam` on a throwaway
+    Compose project, two more gate checks, `docs/REDTEAM.md`
+  - [ ] 8b CI security scanners and `docs/THREAT_MODEL.md`
 - [ ] 9 Scale + reliability
 - [ ] 10 Packaging + release
 
@@ -635,3 +638,22 @@ management stay in the CLI.
 - The built console was driven in headless Chromium: approve, typed confirm and execute, a
   double click on approve and on execute, deny, a viewer, no CSP or Trusted Types violation,
   nothing in web storage, cookies or the URL. It was not tried in a browser by a person.
+
+## Open after 8a
+
+- The gaps the red team found are listed in `docs/REDTEAM.md` (Known gaps). None was fixed here:
+  among them, one injection phrasing that the rules do not match, no limit on bad API keys or
+  agent tokens, and brute-force false positives for people behind one address.
+- `make gate`'s two red-team checks leave their `redteam-*` organizations on the stack: there is
+  no command that deletes an organization.
+- The scoreboard is the project's own catalog against its own rules, with a fixed seed. It is not
+  a benchmark.
+- The full run needs a second Compose stack and is not in CI.
+- **Timing-sensitive tests, older than this stage, seen once each while checking it:**
+  `tests/test_pipeline.py::test_transient_failure_is_retried_with_growing_delays` (its Redis
+  client allows 0.5 s) failed in one single-process run and passed 5 of 5 alone;
+  `tests/test_retention.py::test_ingest_the_guard_and_approvals_go_on_while_a_batch_is_open`
+  (5 s per batch) failed with three test groups running at once. Neither was changed.
+- Docker Desktop does not forward every port a WSL process listens on. The simulator moves an
+  unreachable local MCP server to a fresh port (up to three); two full runs had one setup error
+  each before that covered every way it shows.
