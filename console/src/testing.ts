@@ -18,6 +18,7 @@ export const me = (role = "approver") => ({
   role,
   token_expires_at: "2030-01-01T00:00:00+00:00",
   token_expires_in_seconds: 8 * 3600,
+  execute_requires_different_operator: false,
 });
 
 export const incident = (changes: Record<string, unknown> = {}) => ({
@@ -60,7 +61,7 @@ export const investigation = (changes: Record<string, unknown> = {}) => ({
 
 export type Route = unknown;
 
-/** Replace `fetch`. A route is a JSON body, or a function of the URL that returns a `Response`. */
+/** Replace `fetch`. A route is a JSON body, or a function of the request giving a `Response`. */
 export function mockApi(routes: Record<string, Route>, role = "approver") {
   const all: Record<string, Route> = {
     me: me(role),
@@ -70,13 +71,14 @@ export function mockApi(routes: Record<string, Route>, role = "approver") {
     executions: { executions: [], next_cursor: null },
     ...routes,
   };
-  const fetcher = vi.fn<typeof fetch>((input) => {
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = typeof input === "string" ? input : "unexpected";
     const path = url.replace("/v1/operator/", "").split("?")[0] ?? "";
     const route = all[path];
     if (route === undefined) return Promise.resolve(new Response("{}", { status: 404 }));
     if (typeof route === "function") {
-      return Promise.resolve((route as (url: string) => Response)(url));
+      const answer = route as (url: string, init?: RequestInit) => Response | Promise<Response>;
+      return Promise.resolve(answer(url, init));
     }
     return Promise.resolve(new Response(JSON.stringify(route), { status: 200 }));
   });

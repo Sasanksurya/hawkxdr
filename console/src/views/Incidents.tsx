@@ -5,6 +5,7 @@ import { Heading, LoadMore, Open, Status, type View } from "../parts";
 import { Fields, T } from "../safeText";
 import type { Session } from "../session";
 import { useLoad, usePages } from "../useLoad";
+import { EvidenceItems } from "./Evidence";
 
 const SEVERITIES = ["low", "medium", "high", "critical"];
 const STATUSES = ["open", "acknowledged", "resolved"];
@@ -95,7 +96,6 @@ export function Incidents({ session, go }: { session: Session; go: (view: View) 
 }
 
 function Detail({ incident, go }: { incident: IncidentDetail; go: (view: View) => void }) {
-  const evidence = new Map(incident.evidence.map((row) => [row.item_id, row]));
   return (
     <>
       <h3>
@@ -142,24 +142,7 @@ function Detail({ incident, go }: { incident: IncidentDetail; go: (view: View) =
       <p className="note">
         <T value={incident.evidence_notice} />
       </p>
-      {incident.items_truncated && <p className="note">Only the first 100 items are shown.</p>}
-      {incident.items.map((item) => {
-        const row = evidence.get(item.item_id);
-        return (
-          <article className="untrusted" key={item.item_id}>
-            <h4>
-              <T value={item.label} /> — <T value={item.seen_at} />
-            </h4>
-            {row === undefined ? (
-              <p>No evidence was built for this item.</p>
-            ) : row.status === "masked" ? (
-              <Fields value={row.untrusted_fields} />
-            ) : (
-              <p>Evidence unavailable.</p>
-            )}
-          </article>
-        );
-      })}
+      <EvidenceItems incident={incident} />
     </>
   );
 }

@@ -17,7 +17,7 @@ Status: ✅ exists after stage 1d · ⬜ planned (stage in brackets).
                                               ▼
                           AI investigator (LangGraph) ⬜5 ── evals ⬜5
                                               ▼
-              human approval ⬜6 ─▶ executor ⬜6 ─▶ verify ⬜6      console (React) ⬜7
+              human approval ⬜6 ─▶ executor ⬜6 ─▶ verify ⬜6      console (React) ✅7
 
  Across every step: audit hash chain ⬜6 · OpenTelemetry traces ✅
 ```

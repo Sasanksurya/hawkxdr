@@ -42,7 +42,15 @@ function Page({ session, me, view, go }: SignedIn & { view: View; go: (view: Vie
       return <IncidentPage key={view.id} session={session} id={view.id} go={go} />;
     case "investigation":
       return (
-        <InvestigationPage key={view.id} session={session} role={me.role} id={view.id} go={go} />
+        <InvestigationPage
+          key={view.id}
+          session={session}
+          role={me.role}
+          // Anything but a plain "no" from the server counts as yes: no approval is offered.
+          twoOperators={me.execute_requires_different_operator !== false}
+          id={view.id}
+          go={go}
+        />
       );
     case "approvals":
       return <Approvals session={session} go={go} />;

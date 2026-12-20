@@ -599,6 +599,7 @@ class Gate:
     investigation_id: str = ""
     approval_token: str = field(default="", repr=False)
     key_id: str = ""
+    console_tokens: list[str] = field(default_factory=list, repr=False)
     marker: str = field(default_factory=lambda: f"gate-{uuid4().hex[:12]}")
     anchor_log: str = ""
     retention_org: UUID | None = None
@@ -901,13 +902,14 @@ class Gate:
         path: str,
         headers: dict[str, str] | None = None,
         body: dict[str, Any] | None = None,
+        content: bytes | None = None,
     ) -> httpx.Response:
         """Call the console's address, with the named operator's token if any."""
         sent = dict(headers or {})
         if who is not None:
             sent["Authorization"] = f"Bearer {self.operator_tokens[who]}"
-        async with httpx.AsyncClient(base_url=CONSOLE_URL, timeout=15.0) as client:
-            return await client.request(method, path, headers=sent, json=body)
+        async with httpx.AsyncClient(base_url=CONSOLE_URL, timeout=60.0) as client:
+            return await client.request(method, path, headers=sent, json=body, content=content)
 
     async def console_headers(self) -> None:
         """Check that the console serves with its policy, on the loopback address only."""
@@ -934,16 +936,15 @@ class Gate:
             "a file is served without the policy",
         )
 
-    async def console_is_read_only(self) -> None:
-        """Check that only the operator API's GETs pass the console's proxy."""
+    async def console_refuses_the_rest(self) -> None:
+        """Check that the console's proxy refuses other writes, other paths and other hosts."""
 
         async def reachable() -> bool:
             # The executor checks recreated the api; nginx looks its address up again.
             return (await self.console_call("A-viewer", "GET", "/v1/operator/me")).is_success
 
         await eventually(reachable, "the console to reach the api")
-        approve = f"/v1/operator/investigations/{self.investigation_id}/approve"
-        refused = await self.console_call("A-approver", "POST", approve, body={})
+        refused = await self.console_call("A-approver", "POST", "/v1/operator/incidents", body={})
         require(refused.status_code == 405, f"a POST passed the proxy ({refused.status_code})")
         for method, path in (
             ("POST", "/v1/events"),
@@ -999,6 +1000,150 @@ class Gate:
         listing = "ls /run/secrets 2>/dev/null || :"
         mounts = await compose("exec", "-T", "console", "sh", "-c", listing)
         require(mounts.strip() == "", "the console has mounted secrets")
+
+    async def records_of(self, tenant: Tenant) -> int:
+        """Count the organization's approval records: a refused call must add none."""
+        return await count(tenant.org_id, "SELECT count(*) FROM approval_records")
+
+    async def console_viewer_refused(self) -> None:
+        """Check that the server, not the page, stops a viewer from deciding."""
+        a = self.tenant("A")
+        viewer = await self.new_operator(a, "A-console-viewer", "viewer")
+        investigation = await self.seed_investigation(
+            a, "enable_guard_block_mode", "org", str(a.org_id)
+        )
+        before = await self.records_of(a)
+        root = f"/v1/operator/investigations/{investigation}"
+        for path, body in (
+            (f"{root}/approve", {"investigation_hash": "0" * 64}),
+            (f"{root}/deny", {}),
+            (f"/v1/operator/approvals/{uuid4()}/execute", {"approval_token": "x" * 40}),
+        ):
+            answer = await self.console_call(viewer, "POST", path, body=body)
+            require(answer.status_code == 403, f"a viewer got {answer.status_code}")
+            require(answer.json() == {"detail": "forbidden"}, "the refusal says something else")
+            unknown = await self.console_call(None, "POST", path, body=body)
+            require(unknown.status_code == 401, f"no token got {unknown.status_code}")
+        require(await self.records_of(a) == before, "a refused call left a record")
+
+    async def console_approver_decides(self) -> None:
+        """Deny one investigation, and approve and execute another, through the console."""
+        a = self.tenant("A")
+        who = await self.new_operator(a, "A-console-approver")
+        me = (await self.console_call(who, "GET", "/v1/operator/me")).json()
+        require(me.get("execute_requires_different_operator") is False, "the rule is not stated")
+
+        refused = await self.seed_investigation(a, "enable_guard_block_mode", "org", str(a.org_id))
+        root = f"/v1/operator/investigations/{refused}"
+        shown = (await self.console_call(who, "GET", root)).json()
+        name = await value(a.org_id, f"SELECT name FROM organizations WHERE id = '{a.org_id}'")  # noqa: S608
+        require((shown.get("target_detail") or {}).get("name") == name, "the target is not named")
+        denied = await self.console_call(who, "POST", f"{root}/deny", body={"reason": "gate"})
+        require(denied.status_code == 200, f"deny gave {denied.status_code}")
+        after = (await self.console_call(who, "GET", root)).json()
+        require(after["reason_code"] == "denied", f"after deny: {after['reason_code']}")
+        twice = await self.console_call(who, "POST", f"{root}/deny", body={})
+        require(twice.status_code == 409, f"a second deny gave {twice.status_code}")
+
+        made = await admin(
+            "issue-api-key", "--org-id", str(a.org_id), "--app-id", str(a.app_id),
+            "--name", "gate-7b", "--scope", "guard:check",
+        )  # fmt: skip
+        signer = Signer(made["api_key"], a.signer.key_id, a.signer.signing_secret)
+        require(await self.guard_status(a, signer) == 200, "the new key did not work first")
+        investigation = await self.seed_investigation(a, "disable_api_key")
+        root = f"/v1/operator/investigations/{investigation}"
+        shown = (await self.console_call(who, "GET", root)).json()
+        request = {
+            "investigation_hash": shown["investigation_hash"],
+            "target_id": made["key_id"],
+            "ttl_seconds": 120,
+        }
+        approved = await self.console_call(who, "POST", f"{root}/approve", body=request)
+        require(approved.status_code == 200, f"approve gave {approved.status_code}")
+        issued = approved.json()
+        self.console_tokens.append(issued["approval_token"])
+        path = f"/v1/operator/approvals/{issued['approval_id']}/execute"
+        token = {"approval_token": issued["approval_token"]}
+        done = await self.console_call(who, "POST", path, body=token)
+        require(done.status_code == 200, f"execute gave {done.status_code}")
+        result = done.json()
+        require(result["verify"]["state"] == "verify_passed", f"verify: {result['verify']}")
+        require(result["executed_by"]["name"] == who, "the record names another operator")
+        require(await self.guard_status(a, signer) == 401, "the disabled key still works")
+        again = (await self.console_call(who, "POST", path, body=token)).json()
+        require(again["replayed"] is True, "a second execute was not a replay")
+
+    async def console_other_writes_refused(self) -> None:
+        """Check that nothing but the three exact POSTs writes through the console."""
+        a = self.tenant("A")
+        who = await self.new_operator(a, "A-console-writes")
+        investigation = await self.seed_investigation(
+            a, "enable_guard_block_mode", "org", str(a.org_id)
+        )
+        before = await self.records_of(a)
+        root = f"/v1/operator/investigations/{investigation}"
+        approval = f"/v1/operator/approvals/{uuid4()}"
+        three = (f"{root}/approve", f"{root}/deny", f"{approval}/execute")
+        refused: list[tuple[str, str]] = [
+            (method, path) for method in ("GET", "PUT", "PATCH", "DELETE") for path in three
+        ]
+        refused += [
+            (method, path)
+            for method in ("POST", "PUT", "PATCH", "DELETE")
+            for path in ("/v1/operator/me", "/v1/operator/incidents", root, approval)
+        ]
+        refused += [
+            ("POST", f"{root}/approve/"),
+            ("POST", f"{root}/execute"),
+            ("POST", f"{approval}/approve"),
+            ("POST", f"{approval}/deny"),
+            ("POST", "/v1/operator/investigations/not-an-id/deny"),
+            ("POST", f"/v1/operator/investigations/{investigation.upper()}/deny"),
+            ("POST", "/v1/operator/approvals/pending"),
+        ]
+        for method, path in refused:
+            answer = await self.console_call(who, method, path, body={})
+            require(answer.status_code == 405, f"{method} {path} gave {answer.status_code}")
+        for path in three:
+            for kind in (
+                "text/plain",
+                "application/x-www-form-urlencoded",
+                "application/json-patch+json",
+                "",
+            ):
+                answer = await self.console_call(
+                    who, "POST", path, headers={"Content-Type": kind}, content=b"{}"
+                )
+                require(answer.status_code == 415, f"{kind!r} gave {answer.status_code}")
+            large = await self.console_call(who, "POST", path, body={"reason": "x" * 5000})
+            require(large.status_code == 413, f"a large body gave {large.status_code}")
+        require(await self.records_of(a) == before, "a refused call left a record")
+
+    async def console_keeps_no_token(self) -> None:
+        """Check that no token the console carried is in its files or its logs."""
+        tokens = [
+            *self.console_tokens,
+            *(raw for name, raw in self.operator_tokens.items() if name.startswith("A-console")),
+        ]
+        require(len(tokens) >= 4, "the earlier console checks did not run")
+        secrets = [raw.rsplit("_", 1)[1] for raw in tokens]
+        logs = await compose("logs", "--no-color", "console")
+        require("/approve" in logs and "/execute" in logs, "the decisions are not in the log")
+        require(not any(secret in logs for secret in secrets), "a token is in the log")
+        require("hxo_" not in logs and "hxp_" not in logs, "something token-shaped is in the log")
+
+        async def holding(patterns: list[str]) -> str:
+            where = "/tmp /run /var/log /var/cache/nginx /etc/nginx /usr/share/nginx/html"  # noqa: S108
+            search = f"grep -rslF -f - {where} || :"
+            code, out, _ = await compose_raw(
+                "exec", "-T", "console", "sh", "-c", search, data="\n".join(patterns) + "\n"
+            )
+            require(code == 0, "the search did not run")
+            return out.strip()
+
+        require(await holding(["proxy_next_upstream off"]) != "", "the search finds nothing")
+        require(await holding(secrets) == "", "a token is in one of the console's files")
 
     async def audit_secrets_stay_with_the_audit_service(self) -> None:
         """Check that no other service sees the audit database URL or the anchor key."""
@@ -2272,11 +2417,18 @@ async def main() -> int:
         ),
         ("console: served on loopback with a strict policy", gate.console_headers),
         (
-            "console: only operator reads pass; POST and a foreign Host refused",
-            gate.console_is_read_only,
+            "console: other POSTs, other API paths and a foreign Host refused",
+            gate.console_refuses_the_rest,
         ),
         ("console: reads work per tenant; audit self-check is labelled", gate.console_reads),
         ("console: its container is given no secret", gate.console_holds_no_secret),
+        ("console: a viewer gets 403 on approve, deny and execute", gate.console_viewer_refused),
+        ("console: an approver denies, approves and executes", gate.console_approver_decides),
+        (
+            "console: every other write refused, wrong content type and large body too",
+            gate.console_other_writes_refused,
+        ),
+        ("console: no token in its container or its logs", gate.console_keeps_no_token),
         (
             "audit: every record chained, chains verify, anchors written and match",
             gate.audit_chain_and_anchors,

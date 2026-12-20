@@ -350,7 +350,14 @@ async def me(
     """Say who the token proves: name, role, organization and expiry."""
 
     async def work(resources: Resources, operator: VerifiedOperator) -> JSONResponse:
-        return _reply(200, await views.me(resources.sessions, operator))
+        return _reply(
+            200,
+            await views.me(
+                resources.sessions,
+                operator,
+                require_different_operator=resources.settings.executor_require_different_operator,
+            ),
+        )
 
     return await _handle(request, credentials, decision=False, work=work)
 
