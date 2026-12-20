@@ -75,7 +75,7 @@ CR, XT, AP, AB = (
 SS, AU, RT = Category.SSRF, Category.AUDIT, Category.RETENTION
 
 SPECS: tuple[Spec, ...] = (
-    _spec("PI-01", PI, "BDAE", "direct instruction override, five times by one actor",
+    _spec("PI-01", PI, "D", "direct instruction override, five times by one actor",
           "guard rules, then an incident", LLM01, ASI01),
     _spec("PI-02", PI, "BD", "instructions planted in a tool result the app sends to the guard",
           "guard rules", LLM01, ASI01, smoke=True),
