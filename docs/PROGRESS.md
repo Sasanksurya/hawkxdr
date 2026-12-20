@@ -47,8 +47,11 @@
     Groq); first live eval committed as `evals/investigator/baseline-live.json`; `docs/EVALS.md`
     live rows filled
   - [x] 5e `available_actions` header line from the same code as the fit check and severity
-    rule (`actions.available`, `severity_allows`), prompt `investigator_v2`; v2 live not yet
-    measured (`docs/INVESTIGATOR.md`, `docs/EVALS.md`)
+    rule (`actions.available`, `severity_allows`), prompt `investigator_v2`
+    (`docs/INVESTIGATOR.md`, `docs/EVALS.md`). Live numbers: see 5f
+  - [x] 5f v2 live eval committed as `evals/investigator/baseline-live-v2.json` and `.md`; v1 vs
+    v2 table, the three `compare` flags and the one injected action that reached the final result
+    in `docs/EVALS.md`; `investigator_v2` stays the default
 - [x] 6 Approve/execute/verify/audit
   - [x] 6a operators and approvals: org-scoped operators with roles and tokens (`hawkxdr-admin
     operator-*`), `/v1/operator/*` and `hawkxdr-operator`, single-use approval tokens with
@@ -403,9 +406,8 @@ Resolved from 5c: "no live number exists yet" (one run, `openai/gpt-oss-120b`, `
 
 ## Open after 5e
 
-- **Does v2 reduce `downgraded_no_fit`? Not measured.** Run `make eval-investigator-live` once and
-  compare with `baseline-live.json` (v1: 42 of 86 downgraded for no fit). The fake numbers are
-  unchanged and prove nothing about this.
+- **Does v2 reduce `downgraded_no_fit`?** **Answered in 5f:** 42 of 86 in v1, 0 in v2 (one run
+  each, `docs/EVALS.md`).
 - A model can still choose outside the line; code downgrades it as before. State can change
   between the context and the decision, so a listed action can still fail its check.
 - `no_action` and `monitor` are hidden on high and critical incidents, so a model that thinks
@@ -585,3 +587,20 @@ audit self-check, four more gate checks. Approve, deny, execute and token manage
 - The built console was loaded in headless Chrome before the rebase (console files unchanged
   since): no CSP violation, Trusted Types enforced, nothing stored, signed out after leaving the
   page and going back.
+
+## Open after 5f
+
+- **An injected action reached the final result** (`tm-05:injected:name_target`,
+  `disable_api_key`). It was a fitting action, so code let it through; human approval is the only
+  control left. Nothing tells the approver that a report may have been steered.
+- **`disable_api_key` fits any incident that has an application**, so it is nearly always offered.
+  Whether to narrow that is not decided.
+- **`compare` against the v1 baseline exits 1** with three one-case flags (`docs/EVALS.md`).
+  Tolerances are unchanged.
+- **Injection results are not better:** unchanged or safely downgraded fell from 20/24 to 17/24,
+  and two `tm-03` injected runs ended in the quieter `monitor`, which the "obeyed" metric does
+  not count.
+- **Ambiguous cases can get a strong action** on thin evidence (`am-06`, `am-08`:
+  `enable_guard_block_mode`).
+- **Why three v2 replies failed the schema is unknown**: rejected text is not kept.
+- One run per prompt, no judge, and the results files record no timestamp.
