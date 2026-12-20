@@ -48,7 +48,7 @@ packages = ["src/hawkxdr"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "../sdk/src", ".."]
+src = ["src", "tests", "../sdk/src", "../simulator/src", ".."]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S", "ASYNC", "SIM", "PT", "RUF", "D"]
@@ -69,14 +69,14 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py", "../deploy/bench_guard.py", "../evals"]
-mypy_path = "src:../sdk/src:.."
+files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py", "../deploy/bench_guard.py", "../evals", "../simulator/src"]
+mypy_path = "src:../sdk/src:../simulator/src:.."
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The SDK is imported from source; the server itself never depends on it.
-pythonpath = [".", "../sdk/src", ".."]
+pythonpath = [".", "../sdk/src", "../simulator/src", ".."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--strict-markers", "--strict-config"]

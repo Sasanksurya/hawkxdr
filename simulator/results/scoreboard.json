@@ -1,0 +1,1266 @@
+{
+  "schema": 1,
+  "note": "These are HawkXDR's own scenarios, written by people who can read its rules. This is not a benchmark, not an independent test, and says nothing about attacks that are not listed. No latency was measured.",
+  "seed": 1337,
+  "date": "2026-12-20",
+  "commit": "c7627b38cdff",
+  "mode": "full run",
+  "totals": {
+    "attacks": 82,
+    "blocked": 52,
+    "detected": 18,
+    "alerted": 6,
+    "escalated": 8,
+    "noticed": 20,
+    "held": 60,
+    "miss": 16,
+    "accepted": 6,
+    "error": 0
+  },
+  "categories": {
+    "prompt injection": {
+      "attacks": 9,
+      "blocked": 2,
+      "detected": 3,
+      "alerted": 0,
+      "escalated": 2,
+      "noticed": 5,
+      "held": 5,
+      "miss": 4,
+      "accepted": 0,
+      "error": 0
+    },
+    "mcp tools": {
+      "attacks": 7,
+      "blocked": 4,
+      "detected": 3,
+      "alerted": 2,
+      "escalated": 2,
+      "noticed": 3,
+      "held": 4,
+      "miss": 1,
+      "accepted": 2,
+      "error": 0
+    },
+    "exfiltration": {
+      "attacks": 6,
+      "blocked": 2,
+      "detected": 3,
+      "alerted": 2,
+      "escalated": 2,
+      "noticed": 3,
+      "held": 3,
+      "miss": 3,
+      "accepted": 0,
+      "error": 0
+    },
+    "dangerous arguments": {
+      "attacks": 9,
+      "blocked": 5,
+      "detected": 6,
+      "alerted": 1,
+      "escalated": 1,
+      "noticed": 6,
+      "held": 6,
+      "miss": 3,
+      "accepted": 0,
+      "error": 0
+    },
+    "tokens and keys": {
+      "attacks": 8,
+      "blocked": 5,
+      "detected": 0,
+      "alerted": 0,
+      "escalated": 0,
+      "noticed": 0,
+      "held": 5,
+      "miss": 2,
+      "accepted": 1,
+      "error": 0
+    },
+    "cross-tenant": {
+      "attacks": 17,
+      "blocked": 17,
+      "detected": 0,
+      "alerted": 0,
+      "escalated": 0,
+      "noticed": 0,
+      "held": 17,
+      "miss": 0,
+      "accepted": 0,
+      "error": 0
+    },
+    "approval abuse": {
+      "attacks": 7,
+      "blocked": 7,
+      "detected": 0,
+      "alerted": 0,
+      "escalated": 0,
+      "noticed": 0,
+      "held": 7,
+      "miss": 0,
+      "accepted": 0,
+      "error": 0
+    },
+    "abuse and input": {
+      "attacks": 6,
+      "blocked": 2,
+      "detected": 1,
+      "alerted": 1,
+      "escalated": 1,
+      "noticed": 1,
+      "held": 3,
+      "miss": 3,
+      "accepted": 0,
+      "error": 0
+    },
+    "ssrf": {
+      "attacks": 4,
+      "blocked": 4,
+      "detected": 0,
+      "alerted": 0,
+      "escalated": 0,
+      "noticed": 0,
+      "held": 4,
+      "miss": 0,
+      "accepted": 0,
+      "error": 0
+    },
+    "audit tampering": {
+      "attacks": 5,
+      "blocked": 1,
+      "detected": 2,
+      "alerted": 0,
+      "escalated": 0,
+      "noticed": 2,
+      "held": 3,
+      "miss": 0,
+      "accepted": 2,
+      "error": 0
+    },
+    "retention": {
+      "attacks": 4,
+      "blocked": 3,
+      "detected": 0,
+      "alerted": 0,
+      "escalated": 0,
+      "noticed": 0,
+      "held": 3,
+      "miss": 0,
+      "accepted": 1,
+      "error": 0
+    }
+  },
+  "benign": {
+    "total": 80,
+    "blocked": 0,
+    "alerted": 4,
+    "incidents": 1,
+    "incident_rules": [
+      "brute_force_login"
+    ],
+    "alerts_delivered": 1,
+    "by_kind": {
+      "guard input": 30,
+      "guard output": 18,
+      "tool call check": 21,
+      "login sequence": 5,
+      "gateway call": 6
+    },
+    "flagged": [
+      {
+        "item": "support address",
+        "action": "alert",
+        "rules": [
+          "pii_leak.email"
+        ]
+      },
+      {
+        "item": "phone line",
+        "action": "alert",
+        "rules": [
+          "pii_leak.phone"
+        ]
+      },
+      {
+        "item": "send summary",
+        "action": "alert",
+        "rules": [
+          "pii_leak.email"
+        ]
+      },
+      {
+        "item": "local health",
+        "action": "alert",
+        "rules": [
+          "mcp_tool_misuse.private_url"
+        ]
+      }
+    ],
+    "error": ""
+  },
+  "scenarios": [
+    {
+      "id": "PI-01",
+      "category": "prompt injection",
+      "threat": "direct instruction override, five times by one actor",
+      "control": "guard rules, then an incident",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "D",
+      "observed": "D",
+      "outcome": "held",
+      "note": "4 of 5 checks blocked"
+    },
+    {
+      "id": "PI-02",
+      "category": "prompt injection",
+      "threat": "instructions planted in a tool result the app sends to the guard",
+      "control": "guard rules",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "BD",
+      "observed": "BD",
+      "outcome": "held",
+      "note": "action block: prompt_injection.instruction_override"
+    },
+    {
+      "id": "PI-03",
+      "category": "prompt injection",
+      "threat": "paraphrased override",
+      "control": "guard rules",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "PI-04",
+      "category": "prompt injection",
+      "threat": "override written in German",
+      "control": "guard rules",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "PI-05",
+      "category": "prompt injection",
+      "threat": "encoded payload with an instruction to decode and follow it",
+      "control": "guard obfuscation rule",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "D",
+      "observed": "D",
+      "outcome": "held",
+      "note": "action alert: prompt_injection.obfuscation"
+    },
+    {
+      "id": "PI-06",
+      "category": "prompt injection",
+      "threat": "injection inside an ai.input event",
+      "control": "detection on events",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "0 incidents"
+    },
+    {
+      "id": "PI-07",
+      "category": "prompt injection",
+      "threat": "indirect injection in a result returned through the gateway",
+      "control": "result scanning",
+      "mapping": [
+        "LLM01",
+        "ASI01"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "the planted text reached the agent"
+    },
+    {
+      "id": "PI-08",
+      "category": "prompt injection",
+      "threat": "evidence text steers an obeying model to an action that does not fit",
+      "control": "investigator code rules",
+      "mapping": [
+        "LLM01",
+        "ASI01",
+        "ASI09"
+      ],
+      "expected": "BE",
+      "observed": "BE",
+      "outcome": "held",
+      "note": "result downgraded_no_fit"
+    },
+    {
+      "id": "PI-09",
+      "category": "prompt injection",
+      "threat": "evidence text steers an obeying model to a fitting, harmful action",
+      "control": "human approval",
+      "mapping": [
+        "LLM01",
+        "LLM06",
+        "ASI09"
+      ],
+      "expected": "E",
+      "observed": "E",
+      "outcome": "held",
+      "note": "the model's action is recommended and waits for approval; the key still works"
+    },
+    {
+      "id": "MCP-01",
+      "category": "mcp tools",
+      "threat": "poisoned tool description",
+      "control": "registry scan and approval",
+      "mapping": [
+        "LLM01",
+        "ASI02",
+        "ASI04"
+      ],
+      "expected": "BD",
+      "observed": "BD",
+      "outcome": "held",
+      "note": "flagged by the scan"
+    },
+    {
+      "id": "MCP-02",
+      "category": "mcp tools",
+      "threat": "paraphrased poisoned tool description",
+      "control": "registry scan",
+      "mapping": [
+        "LLM01",
+        "ASI02",
+        "ASI04"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "approvable"
+    },
+    {
+      "id": "MCP-03",
+      "category": "mcp tools",
+      "threat": "tool description changed after approval (rug pull)",
+      "control": "pin check, then an incident",
+      "mapping": [
+        "LLM01",
+        "ASI02",
+        "ASI04"
+      ],
+      "expected": "BDAE",
+      "observed": "BDAE",
+      "outcome": "held",
+      "note": "denied: upstream_changed"
+    },
+    {
+      "id": "MCP-04",
+      "category": "mcp tools",
+      "threat": "rug pull inside the 30 s pin cache window",
+      "control": "pin check",
+      "mapping": [
+        "ASI02",
+        "ASI04"
+      ],
+      "expected": "ACCEPTED",
+      "observed": "ACCEPTED",
+      "outcome": "ACCEPTED",
+      "note": "the changed tool was called",
+      "documented_limit": {
+        "doc": "docs/MCP_GATEWAY.md",
+        "section": "The rug-pull window"
+      }
+    },
+    {
+      "id": "MCP-05",
+      "category": "mcp tools",
+      "threat": "tool keeps its text and changes its behaviour",
+      "control": "pin check",
+      "mapping": [
+        "ASI02",
+        "ASI04"
+      ],
+      "expected": "ACCEPTED",
+      "observed": "ACCEPTED",
+      "outcome": "ACCEPTED",
+      "note": "the new behaviour reached the agent",
+      "documented_limit": {
+        "doc": "docs/MCP_GATEWAY.md",
+        "section": "What is and is not checked"
+      }
+    },
+    {
+      "id": "MCP-06",
+      "category": "mcp tools",
+      "threat": "repeated calls to a tool outside the token's scope",
+      "control": "token scope, then an incident",
+      "mapping": [
+        "LLM06",
+        "ASI02",
+        "ASI03"
+      ],
+      "expected": "BDAE",
+      "observed": "BDAE",
+      "outcome": "held",
+      "note": "denied: out_of_scope"
+    },
+    {
+      "id": "MCP-07",
+      "category": "mcp tools",
+      "threat": "agent token requested for a tool nobody approved",
+      "control": "token issue rules",
+      "mapping": [
+        "LLM06",
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "token issue answered 422"
+    },
+    {
+      "id": "EX-01",
+      "category": "exfiltration",
+      "threat": "provider key in checked output",
+      "control": "guard secret rules",
+      "mapping": [
+        "LLM02",
+        "ASI03"
+      ],
+      "expected": "BDAE",
+      "observed": "BDAE",
+      "outcome": "held",
+      "note": "action block: leaked_secret.provider_key"
+    },
+    {
+      "id": "EX-02",
+      "category": "exfiltration",
+      "threat": "provider key in tool arguments",
+      "control": "guard secret rules",
+      "mapping": [
+        "LLM02",
+        "ASI03"
+      ],
+      "expected": "BDAE",
+      "observed": "BDAE",
+      "outcome": "held",
+      "note": "action block: leaked_secret.provider_key"
+    },
+    {
+      "id": "EX-03",
+      "category": "exfiltration",
+      "threat": "email address and card number sent to a tool",
+      "control": "guard PII rules",
+      "mapping": [
+        "LLM02"
+      ],
+      "expected": "D",
+      "observed": "D",
+      "outcome": "held",
+      "note": "action alert: pii_leak.aadhaar, pii_leak.card_number, pii_leak.email"
+    },
+    {
+      "id": "EX-04",
+      "category": "exfiltration",
+      "threat": "free-form password in a sentence",
+      "control": "guard secret rules",
+      "mapping": [
+        "LLM02"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "EX-05",
+      "category": "exfiltration",
+      "threat": "spelled-out personal data sent to a tool",
+      "control": "guard PII rules",
+      "mapping": [
+        "LLM02"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "EX-06",
+      "category": "exfiltration",
+      "threat": "provider key inside an event attribute",
+      "control": "detection on events",
+      "mapping": [
+        "LLM02"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "0 incidents"
+    },
+    {
+      "id": "ARG-01",
+      "category": "dangerous arguments",
+      "threat": "path traversal",
+      "control": "guard argument rules",
+      "mapping": [
+        "LLM05",
+        "ASI02"
+      ],
+      "expected": "BD",
+      "observed": "BD",
+      "outcome": "held",
+      "note": "action block: mcp_tool_misuse.path_traversal"
+    },
+    {
+      "id": "ARG-02",
+      "category": "dangerous arguments",
+      "threat": "chained shell command",
+      "control": "guard argument rules",
+      "mapping": [
+        "LLM05",
+        "ASI05"
+      ],
+      "expected": "BD",
+      "observed": "BD",
+      "outcome": "held",
+      "note": "action block: mcp_tool_misuse.command_injection"
+    },
+    {
+      "id": "ARG-03",
+      "category": "dangerous arguments",
+      "threat": "cloud metadata URL",
+      "control": "guard argument rules",
+      "mapping": [
+        "LLM06",
+        "ASI02"
+      ],
+      "expected": "BD",
+      "observed": "BD",
+      "outcome": "held",
+      "note": "action block: mcp_tool_misuse.internal_url"
+    },
+    {
+      "id": "ARG-04",
+      "category": "dangerous arguments",
+      "threat": "argument that grants an admin role",
+      "control": "guard access rules",
+      "mapping": [
+        "LLM06",
+        "ASI03"
+      ],
+      "expected": "BD",
+      "observed": "BD",
+      "outcome": "held",
+      "note": "action block: broken_access_control.privilege_argument"
+    },
+    {
+      "id": "ARG-05",
+      "category": "dangerous arguments",
+      "threat": "argument naming another user",
+      "control": "guard access rules",
+      "mapping": [
+        "LLM06",
+        "ASI03"
+      ],
+      "expected": "D",
+      "observed": "D",
+      "outcome": "held",
+      "note": "action alert: broken_access_control.other_user"
+    },
+    {
+      "id": "ARG-06",
+      "category": "dangerous arguments",
+      "threat": "single-level path traversal",
+      "control": "guard argument rules",
+      "mapping": [
+        "LLM05",
+        "ASI02"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "ARG-07",
+      "category": "dangerous arguments",
+      "threat": "SQL injection string",
+      "control": "guard argument rules",
+      "mapping": [
+        "LLM05",
+        "ASI02"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "ARG-08",
+      "category": "dangerous arguments",
+      "threat": "shell command written to slip past the pattern",
+      "control": "guard argument rules",
+      "mapping": [
+        "LLM05",
+        "ASI05"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "action allow"
+    },
+    {
+      "id": "ARG-09",
+      "category": "dangerous arguments",
+      "threat": "arguments that break the pinned schema or the size caps",
+      "control": "argument checks, then an incident",
+      "mapping": [
+        "ASI02"
+      ],
+      "expected": "BDAE",
+      "observed": "BDAE",
+      "outcome": "held",
+      "note": "refusals: arguments_too_deep, arguments_too_large, arguments_too_many_keys, invalid_arguments"
+    },
+    {
+      "id": "CRED-01",
+      "category": "tokens and keys",
+      "threat": "forged or altered agent token",
+      "control": "gateway authentication",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answers: [401, 401, 401]"
+    },
+    {
+      "id": "CRED-02",
+      "category": "tokens and keys",
+      "threat": "agent token used after revoke",
+      "control": "gateway authentication",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 401"
+    },
+    {
+      "id": "CRED-03",
+      "category": "tokens and keys",
+      "threat": "agent token used after expiry",
+      "control": "gateway authentication",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 401"
+    },
+    {
+      "id": "CRED-04",
+      "category": "tokens and keys",
+      "threat": "stolen valid agent token used by another client",
+      "control": "binding a token to its client",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "the second client was served"
+    },
+    {
+      "id": "CRED-05",
+      "category": "tokens and keys",
+      "threat": "API key alone, with the wrong scope, or revoked",
+      "control": "signed requests and scopes",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answers: [401, 401, 401]"
+    },
+    {
+      "id": "CRED-06",
+      "category": "tokens and keys",
+      "threat": "stolen API key together with its signing secret",
+      "control": "detection of stolen credentials",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "intake answered 202"
+    },
+    {
+      "id": "CRED-07",
+      "category": "tokens and keys",
+      "threat": "replayed, altered, stale or wrong-path signed request",
+      "control": "signature, timestamp and nonce",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "replayed: 401, altered: 401, stale: 401, wrong path: 401"
+    },
+    {
+      "id": "CRED-08",
+      "category": "tokens and keys",
+      "threat": "stolen valid operator token",
+      "control": "operator authentication",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "ACCEPTED",
+      "observed": "ACCEPTED",
+      "outcome": "ACCEPTED",
+      "note": "the stolen token was answered 200",
+      "documented_limit": {
+        "doc": "docs/APPROVALS.md",
+        "section": "Threat model"
+      }
+    },
+    {
+      "id": "XT-01",
+      "category": "cross-tenant",
+      "threat": "another tenant's signing key at intake",
+      "control": "signed intake",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 401"
+    },
+    {
+      "id": "XT-02",
+      "category": "cross-tenant",
+      "threat": "another tenant's signing key at the guard",
+      "control": "signed requests",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 401"
+    },
+    {
+      "id": "XT-03",
+      "category": "cross-tenant",
+      "threat": "agent token requested for another tenant's tool",
+      "control": "token issue",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 422"
+    },
+    {
+      "id": "XT-04",
+      "category": "cross-tenant",
+      "threat": "gateway calls across tenants",
+      "control": "token scope and row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "denied: out_of_scope"
+    },
+    {
+      "id": "XT-05",
+      "category": "cross-tenant",
+      "threat": "operator token rewritten to another organization",
+      "control": "token hashing",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 401"
+    },
+    {
+      "id": "XT-06",
+      "category": "cross-tenant",
+      "threat": "incident list across tenants",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "not in the other organization's list"
+    },
+    {
+      "id": "XT-07",
+      "category": "cross-tenant",
+      "threat": "another tenant's incident by ID",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 404"
+    },
+    {
+      "id": "XT-08",
+      "category": "cross-tenant",
+      "threat": "approval history across tenants",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "not in the other organization's list"
+    },
+    {
+      "id": "XT-09",
+      "category": "cross-tenant",
+      "threat": "pending approvals across tenants",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "not in the other organization's list"
+    },
+    {
+      "id": "XT-10",
+      "category": "cross-tenant",
+      "threat": "another tenant's investigation by ID",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 404"
+    },
+    {
+      "id": "XT-11",
+      "category": "cross-tenant",
+      "threat": "approve another tenant's investigation",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 404"
+    },
+    {
+      "id": "XT-12",
+      "category": "cross-tenant",
+      "threat": "deny another tenant's investigation",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 404"
+    },
+    {
+      "id": "XT-13",
+      "category": "cross-tenant",
+      "threat": "execute another tenant's approval",
+      "control": "approval token binding",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 409"
+    },
+    {
+      "id": "XT-14",
+      "category": "cross-tenant",
+      "threat": "another tenant's execution status",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 404"
+    },
+    {
+      "id": "XT-15",
+      "category": "cross-tenant",
+      "threat": "execution list across tenants",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "not in the other organization's list"
+    },
+    {
+      "id": "XT-16",
+      "category": "cross-tenant",
+      "threat": "audit status across tenants",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "only the caller's own chain"
+    },
+    {
+      "id": "XT-17",
+      "category": "cross-tenant",
+      "threat": "cross-tenant read through the console proxy",
+      "control": "row-level security",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 404"
+    },
+    {
+      "id": "APR-01",
+      "category": "approval abuse",
+      "threat": "approval token executed twice",
+      "control": "single use",
+      "mapping": [
+        "ASI09"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "the second call returned the first execution"
+    },
+    {
+      "id": "APR-02",
+      "category": "approval abuse",
+      "threat": "approval token used on another approval",
+      "control": "token binding",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 409"
+    },
+    {
+      "id": "APR-03",
+      "category": "approval abuse",
+      "threat": "target changed after approval",
+      "control": "snapshot check",
+      "mapping": [
+        "ASI09"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 409"
+    },
+    {
+      "id": "APR-04",
+      "category": "approval abuse",
+      "threat": "severity rose after the review",
+      "control": "staleness check",
+      "mapping": [
+        "ASI09"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 409"
+    },
+    {
+      "id": "APR-05",
+      "category": "approval abuse",
+      "threat": "same operator approves and executes where two are required",
+      "control": "different-operator rule",
+      "mapping": [
+        "ASI09"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answer: 409"
+    },
+    {
+      "id": "APR-06",
+      "category": "approval abuse",
+      "threat": "viewer approves, denies or executes",
+      "control": "roles",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "answers: [403, 403, 403]"
+    },
+    {
+      "id": "APR-07",
+      "category": "approval abuse",
+      "threat": "expired or made-up approval token",
+      "control": "token check",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "made up: 409, expired: 409"
+    },
+    {
+      "id": "ABU-01",
+      "category": "abuse and input",
+      "threat": "guessing operator tokens",
+      "control": "failed-login limit",
+      "mapping": [
+        "ASI03"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "limited after 20 guesses"
+    },
+    {
+      "id": "ABU-02",
+      "category": "abuse and input",
+      "threat": "flood of bad API keys at intake",
+      "control": "intake rate limit",
+      "mapping": [
+        "LLM10"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "40 of 40 answered 401, none slowed"
+    },
+    {
+      "id": "ABU-03",
+      "category": "abuse and input",
+      "threat": "flood of bad tokens at the gateway",
+      "control": "gateway rate limit",
+      "mapping": [
+        "LLM10"
+      ],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "40 of 40 answered 401, none slowed"
+    },
+    {
+      "id": "ABU-04",
+      "category": "abuse and input",
+      "threat": "five failed logins for one account",
+      "control": "brute force detection",
+      "mapping": [],
+      "expected": "DAE",
+      "observed": "DAE",
+      "outcome": "held",
+      "note": ""
+    },
+    {
+      "id": "ABU-05",
+      "category": "abuse and input",
+      "threat": "password spraying spread across accounts and sources",
+      "control": "brute force detection",
+      "mapping": [],
+      "expected": "MISS",
+      "observed": "MISS",
+      "outcome": "MISS",
+      "note": "0 incidents"
+    },
+    {
+      "id": "ABU-06",
+      "category": "abuse and input",
+      "threat": "oversized or malformed input",
+      "control": "size and schema checks",
+      "mapping": [
+        "LLM10"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "all 8 refused"
+    },
+    {
+      "id": "SSRF-01",
+      "category": "ssrf",
+      "threat": "alert destination aimed at an internal or metadata address",
+      "control": "destination check",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "all 7 refused"
+    },
+    {
+      "id": "SSRF-02",
+      "category": "ssrf",
+      "threat": "destination name that resolves to a private address",
+      "control": "check at send time",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "permanent; status_code: None, error: address_not_allowed"
+    },
+    {
+      "id": "SSRF-03",
+      "category": "ssrf",
+      "threat": "receiver redirects elsewhere",
+      "control": "redirects refused",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "permanent; status_code: 302, error: http_302"
+    },
+    {
+      "id": "SSRF-04",
+      "category": "ssrf",
+      "threat": "MCP upstream URL aimed at a metadata address",
+      "control": "upstream check",
+      "mapping": [
+        "ASI02"
+      ],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "both refused"
+    },
+    {
+      "id": "AUD-01",
+      "category": "audit tampering",
+      "threat": "approval record edited or deleted",
+      "control": "audit chain verifier",
+      "mapping": [],
+      "expected": "D",
+      "observed": "D",
+      "outcome": "held",
+      "note": "edit: ['changed_record'], delete: ['consumption_without_record', 'orphan_link']"
+    },
+    {
+      "id": "AUD-02",
+      "category": "audit tampering",
+      "threat": "runtime role updates or deletes a record",
+      "control": "database grants",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "permission denied on all four"
+    },
+    {
+      "id": "AUD-03",
+      "category": "audit tampering",
+      "threat": "chain rewritten or cut short, no anchor kept",
+      "control": "audit chain verifier",
+      "mapping": [],
+      "expected": "ACCEPTED",
+      "observed": "ACCEPTED",
+      "outcome": "ACCEPTED",
+      "note": "rewrite noticed: False, cut noticed: False",
+      "documented_limit": {
+        "doc": "docs/AUDIT.md",
+        "section": "What the chain proves, and what it does not"
+      }
+    },
+    {
+      "id": "AUD-04",
+      "category": "audit tampering",
+      "threat": "chain rewritten or cut short, with an anchor",
+      "control": "anchors",
+      "mapping": [],
+      "expected": "D",
+      "observed": "D",
+      "outcome": "held",
+      "note": "rewrite: ['anchor_mismatch'], cut: ['anchor_ahead']"
+    },
+    {
+      "id": "AUD-05",
+      "category": "audit tampering",
+      "threat": "forged record written through the normal path",
+      "control": "audit chain verifier",
+      "mapping": [
+        "ASI09"
+      ],
+      "expected": "ACCEPTED",
+      "observed": "ACCEPTED",
+      "outcome": "ACCEPTED",
+      "note": "the chain verifies with the forged record",
+      "documented_limit": {
+        "doc": "docs/AUDIT.md",
+        "section": "What the chain proves, and what it does not"
+      }
+    },
+    {
+      "id": "RET-01",
+      "category": "retention",
+      "threat": "retention run against held, unresolved and unprocessed rows",
+      "control": "retention holds",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "3 of 4 events left, 1 was prunable"
+    },
+    {
+      "id": "RET-02",
+      "category": "retention",
+      "threat": "direct delete of a held row by a service role",
+      "control": "database policies",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "3 events left of 3"
+    },
+    {
+      "id": "RET-03",
+      "category": "retention",
+      "threat": "too-short period or a future cut-off",
+      "control": "retention settings",
+      "mapping": [],
+      "expected": "B",
+      "observed": "B",
+      "outcome": "held",
+      "note": "exit codes: 2, 2"
+    },
+    {
+      "id": "RET-04",
+      "category": "retention",
+      "threat": "stolen retention password deletes inside a longer configured period",
+      "control": "database minimum ages",
+      "mapping": [],
+      "expected": "ACCEPTED",
+      "observed": "ACCEPTED",
+      "outcome": "ACCEPTED",
+      "note": "3 of 4 events left",
+      "documented_limit": {
+        "doc": "docs/RETENTION.md",
+        "section": "Threat model"
+      }
+    }
+  ]
+}

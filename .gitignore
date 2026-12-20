@@ -24,3 +24,6 @@ build/
 # eval harness: model answers cache and live results (the baseline is kept)
 evals/investigator/.cache/
 evals/investigator/results/
+
+# the red team's throwaway Compose project: generated secrets and override
+.redteam/

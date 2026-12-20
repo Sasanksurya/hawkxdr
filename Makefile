@@ -1,11 +1,11 @@
 COMPOSE := docker compose -f deploy/docker-compose.yml
 UV := uv run --directory backend --locked
 # One ruff configuration for the backend, SDK and examples.
-RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy ../evals
+RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy ../evals ../simulator
 # The OPA that Compose runs, so nothing needs installing.
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
-.PHONY: up down roles migrate gate bench-guard test lint typecheck fmt policy eval \
+.PHONY: up down roles migrate gate redteam redteam-cleanup bench-guard test lint typecheck fmt policy eval \
 	eval-investigator eval-investigator-cost eval-investigator-live console-check
 
 up:
@@ -24,7 +24,16 @@ migrate:
 
 # Stage gate against the running stack (`make up` first).
 gate:
-	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/gate.py
+	PYTHONPATH=$(CURDIR)/sdk/src:$(CURDIR)/simulator/src $(UV) python ../deploy/gate.py
+
+# Attacks a Compose project of its own, never the running stack, and removes it with its volumes.
+# Rewrites simulator/results/. Takes several minutes; not part of CI. REDTEAM_ARGS takes the
+# command's options, such as --only CRED-07.
+redteam:
+	PYTHONPATH=$(CURDIR)/sdk/src:$(CURDIR)/simulator/src $(UV) python -m hawkxdr_sim run $(REDTEAM_ARGS)
+
+redteam-cleanup:
+	PYTHONPATH=$(CURDIR)/sdk/src:$(CURDIR)/simulator/src $(UV) python -m hawkxdr_sim cleanup
 
 # Guard latency against the running stack (`make up` first); rewrites the numbers in
 # docs/EVALS.md. BENCH_ARGS takes the script's options, such as --no-write.

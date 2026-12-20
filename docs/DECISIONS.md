@@ -591,3 +591,20 @@ scale and reliability (9).
 | **Two regex locations for the three `POST`s, the upstream path rebuilt from named captures, the old prefix location unchanged** | Allow `POST` in the prefix location | The default for everything else stays refused. The client's raw text and query never reach the API. |
 | **The proxy waits 120 s for execute** | Keep 30 s | Execute verifies before answering (up to 30 s by default) and then retries an alert. |
 | **One 7a gate assertion changed: a `POST` to `/v1/operator/incidents` replaces the `POST` to approve, with the check's label and function renamed** | Require a custom header so the old line still passed | Approve now passes the proxy by design. A header added only to keep a line passing would leave a check whose name is false. |
+
+## Stage 8a: attack simulator and red-team scoreboard
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **A separate `hawkxdr-sim` package that attacks over the real HTTP APIs and the admin CLI** | Tests inside `backend/tests` | A red team has to see what a caller sees. The same scenario code runs against a test stack, the default stack (smoke) and the throwaway project. |
+| **The full run has its own Compose project: name, volumes, image tags, free loopback ports, fresh secrets; removed at the end and on failure, `cleanup` after a crash** | Recreate services of the default stack and restore them | The run switches on insecure destinations, forces the fake provider and edits the audit log as superuser. None of that may touch a real stack. Code refuses `up`, `run`, `down` and superuser SQL for any other project name. |
+| **Loopback targets only unless `--allow-non-loopback`; a remote Docker daemon is refused with no way round** | Trust the URL | The daemon is where containers and superuser SQL go, so a URL flag must not widen it. |
+| **Admin commands go through one long-lived CLI process per container** | One `docker compose exec` per command | Each process start cost about 4.5 s of imports, which made the run take many minutes. The commands are the same typer app. |
+| **Throwaway organizations are removed by superuser SQL, and only in the throwaway database; smoke and canary leave theirs** | Add a delete-organization command | Deleting a tenant is a feature with its own authority and audit questions, not something to add for a test tool. The purge aborts if any ID is not a `redteam-<16 hex>` organization. |
+| **Expected outcomes are written before the first run and committed ahead of the scoreboard; a wrong one is changed in its own commit and listed** | Update expectations to what was measured | Otherwise the scoreboard only shows that the code agrees with itself. |
+| **`MISS` and `ACCEPTED` are separate; `ACCEPTED` needs a document, section and sentence that a test finds** | One "missed" count | A documented limit is not a bug, and calling something a limit without a document would flatter the numbers. Both count in the denominator. |
+| **Outcome flags are strict: a block is the exact expected refusal, detection is something that names the problem** | Count any 4xx or log line | A 500 or a fail-closed engine error would otherwise be scored as protection. |
+| **A positive control in scenarios that expect a refusal** | Only attack | A broken stack refuses everything and would score perfectly. |
+| **The gate runs five smoke scenarios and a canary that needs a `MISS` with the guard kill switch on, in their own organizations, recreating nothing** | The full run in the gate | The full run takes its own stack and many minutes. The canary shows the smoke result is not a constant. |
+| **The scoreboard holds counts, IDs of scenarios and rule names; writing one with a secret, UUID or URL fails** | Keep raw responses | It is committed to the repository. |
+

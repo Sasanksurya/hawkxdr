@@ -29,8 +29,8 @@ jobs:
       - run: opa test policies
         working-directory: .
       - run: uv sync --locked
-      - run: uv run ruff check --config pyproject.toml . ../sdk ../examples ../deploy ../evals
-      - run: uv run ruff format --check --config pyproject.toml . ../sdk ../examples ../deploy ../evals
+      - run: uv run ruff check --config pyproject.toml . ../sdk ../examples ../deploy ../evals ../simulator
+      - run: uv run ruff format --check --config pyproject.toml . ../sdk ../examples ../deploy ../evals ../simulator
       - run: uv run mypy
       # Pulled first, with retries: a slow pull during a test can time out the Docker client.
       - name: Pull test images
