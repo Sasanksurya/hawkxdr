@@ -12,7 +12,7 @@ RUN npm run build
 
 # The official image, run as its `nginx` user (uid 101). It starts as root by default, so
 # nginx.main.conf moves everything it writes to /tmp, and its start-up scripts are not run.
-FROM nginx:1.30.9-trixie
+FROM nginx:1.31.0-trixie
 COPY nginx.main.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
