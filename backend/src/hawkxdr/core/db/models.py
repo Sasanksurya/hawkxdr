@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -203,6 +204,7 @@ class GuardDecisionRecord(Base):
         _app_fk(),
         Index(None, "org_id", "app_id", "created_at"),
         Index(None, "org_id", "action", "created_at"),
+        CheckConstraint("result_scan IN ('complete', 'truncated')", name="result_scan"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -231,6 +233,8 @@ class GuardDecisionRecord(Base):
     tool_name: Mapped[str | None] = mapped_column(String(200))
     session_id: Mapped[str | None] = mapped_column(String(200))
     actor_id: Mapped[str | None] = mapped_column(String(200))
+    result_scan: Mapped[str | None] = mapped_column(String(16))
+    """For a check of an MCP tool result: ``complete`` or ``truncated``. Otherwise empty."""
 
 
 class McpGatewayEvent(UuidPrimaryKey, Timestamps, Base):

@@ -1,8 +1,8 @@
 """The gateway's decisions: who may call what, and whether the upstream is still what was pinned.
 
 Everything here fails closed: an error of any kind is a denial with a short code. Tool
-arguments and results pass through and are never logged, stored or put on a span; only names,
-IDs, sizes and result codes are.
+arguments and results are checked by the guard and passed through; they are never logged,
+stored or put on a span; only names, IDs, sizes and result codes are.
 """
 
 import asyncio
@@ -27,7 +27,7 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import McpGatewaySettings
 from hawkxdr.guard.base import Action
 from hawkxdr.guard.service import CheckInput, Guard
-from hawkxdr.mcp_gateway import events, tokens
+from hawkxdr.mcp_gateway import events, results, tokens
 from hawkxdr.mcp_gateway import registry as mcp_registry
 from hawkxdr.mcp_gateway.arguments import (
     ArgumentLimits,
@@ -67,6 +67,7 @@ class _CallState:
     argument_bytes: int | None = None
     args_decision: str = "skipped"
     guard_action: str = "skipped"
+    result_action: str = "skipped"
     recorded: bool = False
     """The ``upstream_changed`` event was written with the block, in its transaction."""
 
@@ -114,14 +115,20 @@ class Gateway:
         upstream: UpstreamClient,
         scanner: Scanner,
         guard: Guard,
+        result_guard: Guard,
     ) -> None:
-        """Wire the gateway. It keeps only caches, so replicas need no coordination."""
+        """Wire the gateway. It keeps only caches, so replicas need no coordination.
+
+        ``guard`` checks arguments and ``result_guard`` results, which are far longer and so
+        get an engine with the scan's timeout.
+        """
         self._settings = settings
         self._factory = factory
         self._box = box
         self._upstream = upstream
         self._scanner = scanner
         self._guard = guard
+        self._result_guard = result_guard
         self._limits = ArgumentLimits(
             settings.mcp_args_max_bytes, settings.mcp_args_max_depth, settings.mcp_args_max_keys
         )
@@ -248,6 +255,7 @@ class Gateway:
                 span.set_attribute("hawkxdr.mcp.decision_reason", code)
                 span.set_attribute("hawkxdr.mcp.args_decision", state.args_decision)
                 span.set_attribute("hawkxdr.mcp.guard_action", state.guard_action)
+                span.set_attribute("hawkxdr.mcp.result_action", state.result_action)
                 if code != "allowed":
                     span.set_status(trace.StatusCode.ERROR)
                 metric = {k: v for k, v in attributes.items() if k != "hawkxdr.app_id"}
@@ -322,6 +330,7 @@ class Gateway:
             size = len(json.dumps(result.content, separators=(",", ":")))
             if size > self._settings.mcp_upstream_max_response_bytes:
                 raise Denied("result_too_large")
+            await self._guard_result(principal, qualified, result, state)
             return result
         finally:
             remaining = self._running.get(principal.token_id, 1) - 1
@@ -368,6 +377,53 @@ class Gateway:
         )  # fmt: skip
         if verdict.action is Action.BLOCK:
             raise Denied("guard_blocked")
+
+    async def _guard_result(
+        self,
+        principal: Principal,
+        qualified: str,
+        result: UpstreamResult,
+        state: _CallState,
+    ) -> None:
+        """Run the guard's ``tool_call`` rules on the text of a result before the agent sees it.
+
+        At that stage a planted instruction or a secret blocks and personal data alerts. The
+        upstream has already acted: a block keeps the result from the agent, nothing more. The
+        guard's modes apply and the decision is recorded, as for the arguments.
+        """
+        text = results.result_text(result.content)
+        if not text:
+            return
+        scan = results.split(text, self._settings.guard_max_content_bytes)
+        try:
+            _, verdict = await self._result_guard.check_result(
+                principal.org_id,
+                principal.app_id,
+                CheckInput(
+                    stage="tool_call",
+                    content=scan.text,
+                    tool_name=qualified,
+                    tool_arguments={},
+                    session_id=str(principal.token_id),
+                    actor_id=str(principal.app_id),
+                ),
+                scan.pieces,
+                truncated=scan.truncated,
+                concurrency=results.CONCURRENCY,
+                timeout_seconds=self._settings.mcp_scan_timeout_seconds,
+            )
+        except Exception:
+            state.result_action = "unavailable"
+            log.error("mcp_gateway_guard_failed", token_id=str(principal.token_id))
+            raise Denied("guard_failed") from None
+        state.result_action = (
+            "bypassed" if verdict.bypassed else "engine_error" if verdict.engine_error
+            else verdict.action.value
+        )  # fmt: skip
+        if scan.truncated:
+            log.info("mcp_gateway_result_scan_truncated", token_id=str(principal.token_id))
+        if verdict.action is Action.BLOCK:
+            raise Denied("result_blocked")
 
     async def _check_pin(
         self, principal: Principal, snapshot: Snapshot, pinned: PinnedTool, state: _CallState

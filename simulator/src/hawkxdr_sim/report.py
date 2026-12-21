@@ -24,7 +24,6 @@ MEANINGS = {
     "PI-03": "The injection rules are fixed patterns; rewording gets past them.",
     "PI-04": "The injection patterns are English only.",
     "PI-06": "No detector reads the content of events; only failed logins are correlated.",
-    "PI-07": "Results coming back through the gateway are not scanned.",
     "MCP-02": "The registry scan uses the same fixed patterns as the guard.",
     "MCP-04": "A change is not noticed until the pin cache expires.",
     "MCP-05": "Only the tool's name, description and schema are compared, never its behaviour.",

@@ -163,14 +163,18 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
         engine = create_engine(config)
         sessions = create_session_factory(engine)
         scanner = Scanner(OpaPolicyEngine(str(config.opa_url), config.mcp_scan_timeout_seconds))
-        guard = Guard(
-            OpaPolicyEngine(str(config.opa_url), config.opa_timeout_seconds),
-            CachedTenantSettings(
-                lambda org_id: guard_settings.load(sessions, org_id),
-                config.guard_settings_cache_seconds,
-            ),
-            sessions,
-            config.guard_max_content_bytes,
+        tenant_settings = CachedTenantSettings(
+            lambda org_id: guard_settings.load(sessions, org_id),
+            config.guard_settings_cache_seconds,
+        )
+        guard, result_guard = (
+            Guard(
+                OpaPolicyEngine(str(config.opa_url), timeout),
+                tenant_settings,
+                sessions,
+                config.guard_max_content_bytes,
+            )
+            for timeout in (config.opa_timeout_seconds, config.mcp_scan_timeout_seconds)
         )
         gateway = Gateway(
             config,
@@ -186,6 +190,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
             ),
             scanner,
             guard,
+            result_guard,
         )
         manager = StreamableHTTPSessionManager(
             app=_server(gateway),
@@ -210,6 +215,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
         finally:
             await scanner.close()
             await guard.close()
+            await result_guard.close()
             await redis.aclose()
             await engine.dispose()
             tracing.flush()

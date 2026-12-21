@@ -249,8 +249,20 @@ class World:
         if guard is None:
             guard = guard_for(self.factory, settings)
             self.guards.append(guard)
+        # As the server builds it: results get the scan's timeout, not the argument check's.
+        result_guard = guard_for(
+            self.factory,
+            settings.model_copy(update={"opa_timeout_seconds": settings.mcp_scan_timeout_seconds}),
+        )
+        self.guards.append(result_guard)
         return Gateway(
-            settings, self.factory, self.box, upstream_client(settings), self.scanner, guard
+            settings,
+            self.factory,
+            self.box,
+            upstream_client(settings),
+            self.scanner,
+            guard,
+            result_guard,
         )
 
     async def issue(
