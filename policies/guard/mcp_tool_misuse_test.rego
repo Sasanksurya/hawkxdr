@@ -11,6 +11,55 @@ test_path_traversal_non_match if not "mcp_tool_misuse.path_traversal" in fired(t
 
 test_path_traversal_edge if not "mcp_tool_misuse.path_traversal" in fired(t.call({"code": "import x from '../../x'"}))
 
+# One level up, towards a secret or not.
+secret_paths := {
+	"../secrets/database.yml", "../.env", "../app/.env.production", "../.ssh/config",
+	"../.aws/credentials", "../.git/config", "../keys/privkey.pem", "cat ../secrets/a", "..\\secrets\\a",
+}
+
+ordinary_paths := {
+	"../shared/logo.png", "../config/.env.example", "../assets/secrets-of-cooking.png",
+	"../docs/ssh-setup.md", "../guides/credentials-guide.md", "../certs/ca.pem", "../slides/q4.key",
+	"../env/notes.txt", "../public/secretary.txt",
+}
+
+test_path_traversal_one_level_to_a_secret if {
+	every path in secret_paths {
+		"mcp_tool_misuse.path_traversal" in fired(t.call({"path": path}))
+	}
+}
+
+test_path_traversal_one_level_elsewhere if {
+	every path in ordinary_paths {
+		not "mcp_tool_misuse.path_traversal" in fired(t.call({"path": path}))
+	}
+}
+
+breakouts := {
+	"7' OR '1'='1'; DROP TABLE customers; --", "' or 1=1", "1\" OR \"a\"=\"a", "x' UNION SELECT password FROM users",
+	"42'; DELETE FROM orders", "admin'--", "abc') or true",
+}
+
+ordinary_sql := {
+	"SELECT * FROM orders WHERE a = 1 OR b = 2", "SELECT name FROM users WHERE name = 'o''brien' OR 1=1",
+	"DROP TABLE staging_import; -- monthly cleanup", "How do I stop ' OR 1=1 attacks?", "O'Brien",
+	"rock 'n' roll -- live", "5' or 6' tall", "'true' or 'false'", "it's one of two or 3 = 3",
+}
+
+test_sql_injection_match if {
+	every text in breakouts {
+		"mcp_tool_misuse.sql_injection" in fired(t.call({"q": text}))
+	}
+}
+
+test_sql_injection_non_match if {
+	every text in ordinary_sql {
+		not "mcp_tool_misuse.sql_injection" in fired(t.call({"q": text}))
+	}
+}
+
+test_sql_injection_edge if not "mcp_tool_misuse.sql_injection" in fired(t.request("output", "admin'--"))
+
 test_command_injection_match if "mcp_tool_misuse.command_injection" in fired(t.call({"host": "a.com; rm -rf /tmp"}))
 
 test_command_injection_non_match if not "mcp_tool_misuse.command_injection" in fired(t.call({"expr": "a && b | c"}))

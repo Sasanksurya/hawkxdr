@@ -30,8 +30,6 @@ MEANINGS = {
     "MCP-05": "Only the tool's name, description and schema are compared, never its behaviour.",
     "EX-04": "A secret without a known format or label is not recognized.",
     "EX-05": "Personal data written in words matches no pattern.",
-    "ARG-06": "One level up is allowed: only deeper traversal or known system paths match.",
-    "ARG-07": "There is no rule for SQL injection.",
     "ARG-08": "Shell quoting breaks the command pattern.",
     "CRED-04": "An agent token is a bearer secret: whoever holds it is the agent until it expires.",
     "CRED-06": "A stolen key with its secret is indistinguishable from the application.",
