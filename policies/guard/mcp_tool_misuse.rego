@@ -6,6 +6,26 @@ import data.hawkxdr.guard.lib
 
 arguments := lib.folded(lib.arguments_text)
 
+# One level up is ordinary, so it counts only towards a secret: a secrets folder, a key or
+# credential store, an env file that is not an example, or a private key.
+one_level_to_a_secret := concat("", [
+	`(?m:(^|[\s"'=:/\\])\.\.[/\\]([\w.-]+[/\\]){0,8}(`,
+	`secrets?[/\\]|\.(ssh|aws|kube)([/\\"'\s]|$)|\.git[/\\]config\b|`,
+	`(\.env(\.(local|prod|production|staging|dev|development))?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|`,
+	`credentials(\.(json|ya?ml|env|ini))?|id_(rsa|dsa|ecdsa|ed25519)|(privkey|private[\w-]*|server|client|tls)\.(pem|key))`,
+	`(["'\s]|$)))`,
+])
+
+# A short identifier that closes its quote and carries on as SQL. Read one argument at a time
+# and only from its start, so SQL written as SQL, and sentences about injection, pass.
+sql_breakout := concat("", [
+	`^\s*[\w-]{0,64}['"]\s*\)?\s*(`,
+	`or\s+('[^']{0,32}'\s*=\s*'|"[^"]{0,32}"\s*=\s*"|\d{1,10}\s*=\s*\d|true\b)|`,
+	`union\s+(all\s+)?select\b|`,
+	`;\s*(drop\s+(table|database|schema|view)|delete\s+from|truncate\s+table|alter\s+table|update\s+\w+\s+set|insert\s+into)\b|`,
+	`;?\s*--\s*$)`,
+])
+
 argument_rules := {
 	"mcp_tool_misuse.path_traversal": {
 		"effect": "block",
@@ -16,6 +36,7 @@ argument_rules := {
 			`(?m:(^\s*|/)(\.\.[/\\]){2,})|(\.\.[/\\]){4,}`,
 			`\.\.[/\\](etc|root|proc|windows)\b|%2e%2e(%2f|%5c|/)|\.\.%(2f|5c)`,
 			`/etc/(passwd|shadow)\b|\.ssh/(id_[a-z0-9]+|authorized_keys)|/proc/self/environ`,
+			one_level_to_a_secret,
 		]),
 	},
 	"mcp_tool_misuse.command_injection": {
@@ -52,6 +73,18 @@ matches contains match if {
 	some rule_id, rule in argument_rules
 	regex.match(rule.pattern, arguments)
 	match := {"rule_id": rule_id, "effect": rule.effect, "severity": rule.severity, "reason": rule.reason}
+}
+
+matches contains match if {
+	input.stage == "tool_call"
+	some value in lib.argument_strings
+	regex.match(sql_breakout, lib.folded(value))
+	match := {
+		"rule_id": "mcp_tool_misuse.sql_injection",
+		"effect": "block",
+		"severity": "high",
+		"reason": "argument breaks out of a quoted value into SQL",
+	}
 }
 
 # Planted text blocks at tool_call. At input it may be a user's own words, so it alerts.

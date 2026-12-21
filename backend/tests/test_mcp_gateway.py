@@ -513,6 +513,7 @@ def replace_settings(**changes: Any) -> Any:
         database_url="postgresql+asyncpg://u:p@localhost/x",
         hawkxdr_master_key=MASTER_KEY,
         opa_url="http://localhost:8181",
+        redis_url="redis://localhost:6379/0",
         **changes,
     )
 

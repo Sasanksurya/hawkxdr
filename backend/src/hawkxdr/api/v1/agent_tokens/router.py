@@ -57,7 +57,10 @@ async def _issue(
     response_model=IssueResponse,
     responses={
         **signed.responses("A dependency is unavailable and no token was issued."),
-        429: {"model": ErrorResponse, "description": "Too many active tokens."},
+        429: {
+            "model": ErrorResponse,
+            "description": "Too many active tokens, or too many refused requests here.",
+        },
     },
     openapi_extra=signed.openapi_extra(IssueRequest),
 )

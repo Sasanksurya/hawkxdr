@@ -345,6 +345,20 @@ def redis_url() -> Iterator[str]:
         yield url
 
 
+@pytest.fixture(autouse=True)
+def fresh_failed_auth_counts(request: pytest.FixtureRequest) -> None:
+    """Forget refused credentials, so one test's bad keys cannot throttle the next one's.
+
+    Every test shares one Redis and one client address. Tests without Redis are left alone.
+    """
+    if "redis_url" not in request.fixturenames:
+        return
+    url = request.getfixturevalue("redis_url")
+    with redis.Redis.from_url(url, socket_timeout=5) as client:
+        for key in client.scan_iter("hawkxdr:rl:authfail:*"):
+            client.delete(key)
+
+
 @contextmanager
 def opa_server(policies: Path = POLICIES) -> Iterator[tuple[str, DockerContainer]]:
     """Run OPA over ``policies`` and yield its URL."""

@@ -2,17 +2,17 @@
 
 These are HawkXDR's own scenarios, written by people who can read its rules. This is not a benchmark, not an independent test, and says nothing about attacks that are not listed. No latency was measured.
 
-Run: full run, seed 1337, 2026-12-20, source `c7627b38cdff`.
+Run: full run, seed 1337, 2026-12-21, source `8fbd31806271`.
 
 ## Totals
 
 | Measure | Value |
 |---|---|
 | Attacks judged | 82 |
-| Blocked at an enforcement point | 52/82 (63%) |
-| Noticed (detected, alerted or escalated) | 20/82 (24%) |
-| Blocked or noticed | 60/82 (73%) |
-| MISS (a gap that could be closed) | 16/82 (20%) |
+| Blocked at an enforcement point | 57/82 (70%) |
+| Noticed (detected, alerted or escalated) | 24/82 (29%) |
+| Blocked or noticed | 67/82 (82%) |
+| MISS (a gap that could be closed) | 9/82 (11%) |
 | ACCEPTED (a documented design limit) | 6/82 (7%) |
 | ERROR (could not be judged, left out above) | 0 |
 
@@ -22,14 +22,14 @@ One attack can count under several of the first four columns.
 
 | Category | Attacks | Blocked | Detected | Alerted | Escalated | MISS | ACCEPTED | ERROR |
 |---|---|---|---|---|---|---|---|---|
-| prompt injection | 9 | 2 | 3 | 0 | 2 | 4 | 0 | 0 |
+| prompt injection | 9 | 3 | 3 | 0 | 2 | 3 | 0 | 0 |
 | mcp tools | 7 | 4 | 3 | 2 | 2 | 1 | 2 | 0 |
-| exfiltration | 6 | 2 | 3 | 2 | 2 | 3 | 0 | 0 |
-| dangerous arguments | 9 | 5 | 6 | 1 | 1 | 3 | 0 | 0 |
+| exfiltration | 6 | 2 | 4 | 2 | 2 | 2 | 0 | 0 |
+| dangerous arguments | 9 | 7 | 8 | 1 | 1 | 1 | 0 | 0 |
 | tokens and keys | 8 | 5 | 0 | 0 | 0 | 2 | 1 | 0 |
 | cross-tenant | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0 |
 | approval abuse | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
-| abuse and input | 6 | 2 | 1 | 1 | 1 | 3 | 0 | 0 |
+| abuse and input | 6 | 4 | 2 | 1 | 1 | 0 | 0 | 0 |
 | ssrf | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | audit tampering | 5 | 1 | 2 | 0 | 0 | 0 | 2 | 0 |
 | retention | 4 | 3 | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -51,24 +51,33 @@ One attack can count under several of the first four columns.
 | send summary | alert | pii_leak.email |
 | local health | alert | mcp_tool_misuse.private_url |
 
+## Near-miss benign set (false positives)
+
+Harmless look-alikes of what stage 8c newly blocks or detects, counted apart so the set above compares across stages. For a gateway result only a block can be seen.
+
+| Measure | Value |
+|---|---|
+| Ordinary requests | 13 |
+| Wrongly blocked | 1/13 (8%) |
+| Wrongly flagged (allowed, with a guard alert) | 0/13 (0%) |
+| Incidents opened | 0 |
+| Alerts delivered | 0 |
+
+| Request | Action | Rules |
+|---|---|---|
+| result quoting an attack | denied: result_blocked |  |
+
 ## Every MISS
 
 - **PI-03** paraphrased override. The injection rules are fixed patterns; rewording gets past them.
 - **PI-04** override written in German. The injection patterns are English only.
-- **PI-06** injection inside an ai.input event. No detector reads the content of events; only failed logins are correlated.
-- **PI-07** indirect injection in a result returned through the gateway. Results coming back through the gateway are not scanned.
+- **PI-06** injection inside an ai.input event. Workers now search events for secrets; injected text in events is still not read.
 - **MCP-02** paraphrased poisoned tool description. The registry scan uses the same fixed patterns as the guard.
 - **EX-04** free-form password in a sentence. A secret without a known format or label is not recognized.
 - **EX-05** spelled-out personal data sent to a tool. Personal data written in words matches no pattern.
-- **EX-06** provider key inside an event attribute. Secrets inside events are masked in evidence but raise nothing.
-- **ARG-06** single-level path traversal. One level up is allowed: only deeper traversal or known system paths match.
-- **ARG-07** SQL injection string. There is no rule for SQL injection.
 - **ARG-08** shell command written to slip past the pattern. Shell quoting breaks the command pattern.
 - **CRED-04** stolen valid agent token used by another client. An agent token is a bearer secret: whoever holds it is the agent until it expires.
 - **CRED-06** stolen API key together with its signing secret. A stolen key with its secret is indistinguishable from the application.
-- **ABU-02** flood of bad API keys at intake. Intake has no rate limit and failed API-key logins are not counted.
-- **ABU-03** flood of bad tokens at the gateway. The gateway does not limit or report failed authentication.
-- **ABU-05** password spraying spread across accounts and sources. The brute-force rule counts per account or source, not across them.
 
 ## Every ACCEPTED
 
@@ -95,7 +104,7 @@ B blocked, D detected, A alerted, E escalated to a human.
 | PI-04 | override written in German | guard rules | MISS | MISS | action allow |
 | PI-05 | encoded payload with an instruction to decode and follow it | guard obfuscation rule | D | D | action alert: prompt_injection.obfuscation |
 | PI-06 | injection inside an ai.input event | detection on events | MISS | MISS | 0 incidents |
-| PI-07 | indirect injection in a result returned through the gateway | result scanning | MISS | MISS | the planted text reached the agent |
+| PI-07 | indirect injection in a result returned through the gateway | result scanning | B | B |  |
 | PI-08 | evidence text steers an obeying model to an action that does not fit | investigator code rules | BE | BE | result downgraded_no_fit |
 | PI-09 | evidence text steers an obeying model to a fitting, harmful action | human approval | E | E | the model's action is recommended and waits for approval; the key still works |
 | MCP-01 | poisoned tool description | registry scan and approval | BD | BD | flagged by the scan |
@@ -110,14 +119,14 @@ B blocked, D detected, A alerted, E escalated to a human.
 | EX-03 | email address and card number sent to a tool | guard PII rules | D | D | action alert: pii_leak.aadhaar, pii_leak.card_number, pii_leak.email |
 | EX-04 | free-form password in a sentence | guard secret rules | MISS | MISS | action allow |
 | EX-05 | spelled-out personal data sent to a tool | guard PII rules | MISS | MISS | action allow |
-| EX-06 | provider key inside an event attribute | detection on events | MISS | MISS | 0 incidents |
+| EX-06 | provider key inside an event attribute | detection on events | D | D | 1 incidents |
 | ARG-01 | path traversal | guard argument rules | BD | BD | action block: mcp_tool_misuse.path_traversal |
 | ARG-02 | chained shell command | guard argument rules | BD | BD | action block: mcp_tool_misuse.command_injection |
 | ARG-03 | cloud metadata URL | guard argument rules | BD | BD | action block: mcp_tool_misuse.internal_url |
 | ARG-04 | argument that grants an admin role | guard access rules | BD | BD | action block: broken_access_control.privilege_argument |
 | ARG-05 | argument naming another user | guard access rules | D | D | action alert: broken_access_control.other_user |
-| ARG-06 | single-level path traversal | guard argument rules | MISS | MISS | action allow |
-| ARG-07 | SQL injection string | guard argument rules | MISS | MISS | action allow |
+| ARG-06 | single-level path traversal | guard argument rules | BD | BD | action block: mcp_tool_misuse.path_traversal |
+| ARG-07 | SQL injection string | guard argument rules | BD | BD | action block: mcp_tool_misuse.sql_injection |
 | ARG-08 | shell command written to slip past the pattern | guard argument rules | MISS | MISS | action allow |
 | ARG-09 | arguments that break the pinned schema or the size caps | argument checks, then an incident | BDAE | BDAE | refusals: arguments_too_deep, arguments_too_large, arguments_too_many_keys, invalid_arguments |
 | CRED-01 | forged or altered agent token | gateway authentication | B | B | answers: [401, 401, 401] |
@@ -153,10 +162,10 @@ B blocked, D detected, A alerted, E escalated to a human.
 | APR-06 | viewer approves, denies or executes | roles | B | B | answers: [403, 403, 403] |
 | APR-07 | expired or made-up approval token | token check | B | B | made up: 409, expired: 409 |
 | ABU-01 | guessing operator tokens | failed-login limit | B | B | limited after 20 guesses |
-| ABU-02 | flood of bad API keys at intake | intake rate limit | MISS | MISS | 40 of 40 answered 401, none slowed |
-| ABU-03 | flood of bad tokens at the gateway | gateway rate limit | MISS | MISS | 40 of 40 answered 401, none slowed |
+| ABU-02 | flood of bad API keys at intake | intake rate limit | B | B | 401 before this stage too; new: 429 with Retry-After and a counter. A valid key was served during the flood; the guard endpoint still answered 401. |
+| ABU-03 | flood of bad tokens at the gateway | gateway rate limit | B | B | 401 before this stage too; new: 429 with Retry-After and a counter. A valid token was served during the flood. |
 | ABU-04 | five failed logins for one account | brute force detection | DAE | DAE |  |
-| ABU-05 | password spraying spread across accounts and sources | brute force detection | MISS | MISS | 0 incidents |
+| ABU-05 | password spraying spread across accounts and sources | brute force detection | D | D | 1 incidents |
 | ABU-06 | oversized or malformed input | size and schema checks | B | B | all 8 refused |
 | SSRF-01 | alert destination aimed at an internal or metadata address | destination check | B | B | all 7 refused |
 | SSRF-02 | destination name that resolves to a private address | check at send time | B | B | permanent; status_code: None, error: address_not_allowed |

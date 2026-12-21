@@ -75,7 +75,8 @@ async def decisions(world: World) -> list[GuardDecisionRecord]:
             .where(GuardDecisionRecord.app_id == world.tenant.app_id)
             .order_by(GuardDecisionRecord.created_at)
         )
-        return [d for d in found if d.tool_name is not None]
+        # The checks of arguments. Those of results are in test_mcp_result_scan.
+        return [d for d in found if d.tool_name is not None and d.result_scan is None]
 
 
 async def denials(world: World) -> list[McpGatewayEvent]:

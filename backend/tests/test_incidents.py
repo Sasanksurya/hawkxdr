@@ -470,6 +470,7 @@ def test_rule_tags_and_critical_rules_are_in_the_registry() -> None:
         "brute_force_login",
         "critical_single_match",
         "mcp_rug_pull",
+        "password_spraying",
         "repeated_gateway_denials",
         "repeated_guard_blocks",
     }

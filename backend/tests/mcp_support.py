@@ -178,6 +178,8 @@ def gateway_settings(postgres: Postgres, opa_url: str, **changes: Any) -> McpGat
         "database_url": postgres.app_url,
         "hawkxdr_master_key": MASTER_KEY,
         "opa_url": opa_url,
+        # Nothing listens here: only a test of refused tokens needs a real Redis.
+        "redis_url": "redis://127.0.0.1:1/0",
         "mcp_allow_insecure_upstreams": True,
         "mcp_upstream_total_timeout_seconds": 5.0,
         "mcp_upstream_connect_timeout_seconds": 2.0,
@@ -247,8 +249,20 @@ class World:
         if guard is None:
             guard = guard_for(self.factory, settings)
             self.guards.append(guard)
+        # As the server builds it: results get the scan's timeout, not the argument check's.
+        result_guard = guard_for(
+            self.factory,
+            settings.model_copy(update={"opa_timeout_seconds": settings.mcp_scan_timeout_seconds}),
+        )
+        self.guards.append(result_guard)
         return Gateway(
-            settings, self.factory, self.box, upstream_client(settings), self.scanner, guard
+            settings,
+            self.factory,
+            self.box,
+            upstream_client(settings),
+            self.scanner,
+            guard,
+            result_guard,
         )
 
     async def issue(

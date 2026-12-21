@@ -210,6 +210,7 @@ services:
       OPERATOR_RATE_DECISIONS_PER_MINUTE: ${OPERATOR_RATE_DECISIONS_PER_MINUTE:-10}
       OPERATOR_RATE_FAILED_AUTH_PER_MINUTE: ${OPERATOR_RATE_FAILED_AUTH_PER_MINUTE:-20}
       OPERATOR_RATE_AUDIT_PER_MINUTE: ${OPERATOR_RATE_AUDIT_PER_MINUTE:-6}
+      AUTH_FAILED_RATE_PER_MINUTE: ${AUTH_FAILED_RATE_PER_MINUTE:-20}
       AUDIT_STATUS_MAX_RECORDS: ${AUDIT_STATUS_MAX_RECORDS:-5000}
       EXECUTOR_VERIFY_MAX_WAIT_SECONDS: ${EXECUTOR_VERIFY_MAX_WAIT_SECONDS:-30}
       EXECUTOR_VERIFY_MARGIN_SECONDS: ${EXECUTOR_VERIFY_MARGIN_SECONDS:-1}
@@ -287,6 +288,9 @@ services:
       # Read by the correlation rule for repeated MCP gateway denials.
       MCP_DENIAL_INCIDENT_THRESHOLD: ${MCP_DENIAL_INCIDENT_THRESHOLD:-5}
       MCP_DENIAL_INCIDENT_WINDOW_SECONDS: ${MCP_DENIAL_INCIDENT_WINDOW_SECONDS:-600}
+      # Read by the correlation rule for password spraying.
+      PASSWORD_SPRAYING_THRESHOLD: ${PASSWORD_SPRAYING_THRESHOLD:-15}
+      PASSWORD_SPRAYING_WINDOW_SECONDS: ${PASSWORD_SPRAYING_WINDOW_SECONDS:-300}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     healthcheck: *heartbeat
     depends_on:
@@ -379,6 +383,9 @@ services:
       DATABASE_URL: postgresql+asyncpg://hawkxdr_app:${HAWKXDR_APP_PASSWORD:?set HAWKXDR_APP_PASSWORD}@postgres:5432/hawkxdr
       HAWKXDR_MASTER_KEY: ${HAWKXDR_MASTER_KEY:?set HAWKXDR_MASTER_KEY}
       HAWKXDR_MASTER_KEY_VERSION: ${HAWKXDR_MASTER_KEY_VERSION:-1}
+      # Counts refused agent tokens. A valid token is served whether or not Redis answers.
+      REDIS_URL: redis://redis:6379/0
+      AUTH_FAILED_RATE_PER_MINUTE: ${AUTH_FAILED_RATE_PER_MINUTE:-20}
       OPA_URL: http://opa:8181
       MCP_SCAN_TIMEOUT_SECONDS: ${MCP_SCAN_TIMEOUT_SECONDS:-2}
       MCP_GATEWAY_HOST: 0.0.0.0
@@ -413,6 +420,8 @@ services:
       retries: 3
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       opa:
         condition: service_healthy

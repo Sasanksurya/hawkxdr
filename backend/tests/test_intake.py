@@ -528,7 +528,7 @@ async def test_openapi_describes_the_endpoint(client: httpx.AsyncClient) -> None
         "X-HawkXDR-Signature": True,
     }
     assert operation["security"] == [{"ApiKey": []}]
-    assert set(operation["responses"]) == {"202", "401", "413", "422", "503"}
+    assert set(operation["responses"]) == {"202", "401", "413", "422", "429", "503"}
     body = operation["requestBody"]["content"]["application/json"]["schema"]
     assert "$ref" not in json.dumps(body)
     item = body["properties"]["events"]["items"]

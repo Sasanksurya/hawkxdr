@@ -121,6 +121,14 @@ class GatewayDenialSettings(_EnvSettings):
     mcp_denial_incident_window_seconds: int = Field(default=600, ge=10, le=86_400)
 
 
+class PasswordSprayingSettings(_EnvSettings):
+    """When failed logins across accounts become an incident. Read by the correlation rule."""
+
+    # N different accounts of one application failing to log in within the window.
+    password_spraying_threshold: int = Field(default=15, ge=2, le=1000)
+    password_spraying_window_seconds: int = Field(default=300, ge=10, le=86_400)
+
+
 class InvestigatorSettings(_EnvSettings):
     """Limits of one AI investigation, the model provider and the default budgets.
 
@@ -189,6 +197,14 @@ class AgentTokenSettings(_EnvSettings):
         if self.agent_token_default_ttl_seconds > self.agent_token_max_ttl_seconds:
             raise ValueError("AGENT_TOKEN_DEFAULT_TTL_SECONDS must not exceed the maximum")
         return self
+
+
+class AuthThrottleSettings(_EnvSettings):
+    """Throttling of refused API keys and agent tokens, at intake and at the gateway."""
+
+    # Refused credentials per minute from one direct peer address before the answer is 429.
+    # A valid credential is never counted.
+    auth_failed_rate_per_minute: int = Field(default=20, ge=1, le=100_000)
 
 
 class OperatorSettings(_EnvSettings):
@@ -262,6 +278,7 @@ class ApiSettings(
     OperatorSettings,
     ExecutorSettings,
     AlertSendSettings,
+    AuthThrottleSettings,
 ):
     """Settings for the HTTP API process."""
 
@@ -543,8 +560,13 @@ class McpGatewaySettings(
     McpScanSettings,
     AgentTokenSettings,
     GuardSettings,
+    AuthThrottleSettings,
 ):
     """Settings for the MCP gateway process. ``DATABASE_URL`` uses the ``hawkxdr_app`` role."""
+
+    # Counts refused tokens only. A valid token is served whether Redis answers or not.
+    redis_url: RedisDsn
+    redis_timeout_seconds: float = Field(default=2.0, gt=0)
 
     mcp_gateway_host: str = "127.0.0.1"
     mcp_gateway_port: int = Field(default=8100, ge=1, le=65535)

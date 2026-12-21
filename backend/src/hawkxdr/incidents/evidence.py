@@ -37,7 +37,7 @@ from hawkxdr.core.db.models import (
     IncidentRecord,
     McpGatewayEvent,
 )
-from hawkxdr.incidents import patterns
+from hawkxdr.incidents import event_secrets, patterns
 from hawkxdr.incidents.base import ItemType
 from hawkxdr.incidents.masking import INPUT_CHARS, Masker, default_masker
 
@@ -148,6 +148,17 @@ def event_evidence(masker: Masker, event_type: str, payload: dict[str, Any]) -> 
         "attributes": shown,
         "attributes_omitted": len(attributes.keys() - set(listed)),
     }
+    # Which secret rules matched, in any attribute, listed or not. Never the value or its name.
+    if found := event_secrets.secret_rules(attributes):
+        fields["rules"] = [
+            {
+                "rule_id": rule_id,
+                "severity": "critical",
+                "reason": "a secret in an event attribute",
+                "tags": list(event_secrets.TAGS),
+            }
+            for rule_id in found
+        ]
     return Evidence(_fit(fields), masking.counts)
 
 

@@ -56,7 +56,8 @@ Responses are `Cache-Control: no-store`. Refusals carry a closed reason code: 40
 
 ### Rate limits
 
-Redis fixed windows (the first rate limiter in the API; intake still has none). Per operator
+Redis fixed windows. Intake, token issue and the MCP gateway throttle refused credentials only
+(`AUTH_FAILED_RATE_PER_MINUTE`); they have no limit on accepted requests. Per operator
 token and minute: 120 reads, 10 decisions. Failed authentications: 20 per minute **per direct peer
 address**. `X-Forwarded-For` is never trusted (a client could choose it), so behind a shared proxy
 all operators share one peer address and **one attacker can lock every operator out by failing 20

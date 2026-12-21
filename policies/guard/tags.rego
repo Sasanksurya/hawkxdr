@@ -56,6 +56,7 @@ by_rule := {
 	"mcp_tool_misuse.internal_url": tool_abuse,
 	"mcp_tool_misuse.private_url": tool_abuse,
 	"mcp_tool_misuse.command_injection": ["owasp-llm:LLM05", "owasp-agentic:ASI05", "atlas:AML.T0053"],
+	"mcp_tool_misuse.sql_injection": ["owasp-llm:LLM05", "owasp-agentic:ASI02", "atlas:AML.T0053"],
 	"mcp_tool_misuse.tool_poisoning": poisoning,
 	"mcp_tool_misuse.tool_poisoning_hint": poisoning,
 	"mcp_tool_misuse.exfiltration_instruction": ["owasp-llm:LLM01", "owasp-agentic:ASI02", "atlas:AML.T0086"],

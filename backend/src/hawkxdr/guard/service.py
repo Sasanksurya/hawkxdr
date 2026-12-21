@@ -1,8 +1,9 @@
 """Run one check and record it. Content is hashed, and goes nowhere but the engine."""
 
+import asyncio
 import hashlib
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
 import structlog
@@ -81,6 +82,31 @@ def apply_modes(decision: Decision, modes: TenantGuardSettings) -> Verdict:
     )
 
 
+_STRICTNESS = {Action.ALLOW: 0, Action.ALERT: 1, Action.BLOCK: 2}
+
+
+def strictest(verdicts: Sequence[Verdict]) -> Verdict:
+    """Return one verdict for content checked in parts: the strictest of each answer.
+
+    Each part already went through the tenant's modes, so a block from a part that could not be
+    checked stays one under alert only, whatever the policy said of another part.
+    """
+
+    def worst(actions: Sequence[Action]) -> Action:
+        return max(actions, key=_STRICTNESS.__getitem__)
+
+    matches = {match.rule_id: match for verdict in verdicts for match in verdict.matches}
+    would_have = [v.would_have_action for v in verdicts if v.would_have_action is not None]
+    return replace(
+        verdicts[0],
+        action=worst([verdict.action for verdict in verdicts]),
+        decided_action=worst([verdict.decided_action for verdict in verdicts]),
+        matches=list(matches.values()),
+        engine_error=any(verdict.engine_error for verdict in verdicts),
+        would_have_action=worst(would_have) if would_have else None,
+    )
+
+
 def bypass(modes: TenantGuardSettings) -> Verdict:
     """Allow without running a rule: the answer under the kill switch."""
     return Verdict(
@@ -123,6 +149,82 @@ class Guard:
             decision_id = await self._record(org_id, app_id, check, content, verdict)
             span.set_attributes({"hawkxdr.outcome": outcome, "hawkxdr.count": len(verdict.matches)})
         return decision_id, verdict
+
+    async def check_result(
+        self,
+        org_id: UUID,
+        app_id: UUID,
+        check: CheckInput,
+        pieces: Sequence[str],
+        *,
+        truncated: bool,
+        concurrency: int,
+        timeout_seconds: float,
+    ) -> tuple[UUID, Verdict]:
+        """Check a tool result given as overlapping ``pieces`` and record one decision.
+
+        ``check.content`` is the text the pieces cover, each counted once; it is what the
+        decision's hash and length describe. The tenant's modes apply as in :meth:`check`.
+        ``concurrency`` pieces run at once. A piece the engine has not answered within
+        ``timeout_seconds`` of the start is decided by the fail mode. Raises if the decision
+        cannot be recorded.
+        """
+        identifiers = {"hawkxdr.org_id": str(org_id), "hawkxdr.app_id": str(app_id)}
+        with tracing.tracer().start_as_current_span(
+            "guard.check_result", attributes=identifiers
+        ) as span:
+            modes = await self._tenant_settings.settings(org_id)
+            if modes.kill_switch:
+                verdict = bypass(modes)
+            else:
+                decisions = await self._decide_all(
+                    org_id,
+                    app_id,
+                    [replace(check, content=piece) for piece in pieces],
+                    concurrency,
+                    timeout_seconds,
+                )
+                verdict = strictest([apply_modes(decision, modes) for decision in decisions])
+            decision_id = await self._record(
+                org_id,
+                app_id,
+                check,
+                check.content.encode(),
+                verdict,
+                result_scan="truncated" if truncated else "complete",
+            )
+            outcome = "bypassed" if verdict.bypassed else verdict.action.value
+            span.set_attributes({"hawkxdr.outcome": outcome, "hawkxdr.count": len(verdict.matches)})
+        return decision_id, verdict
+
+    async def _decide_all(
+        self,
+        org_id: UUID,
+        app_id: UUID,
+        checks: Sequence[CheckInput],
+        concurrency: int,
+        timeout_seconds: float,
+    ) -> list[Decision]:
+        gate = asyncio.Semaphore(concurrency)
+
+        async def one(check: CheckInput) -> Decision:
+            async with gate:
+                return await self._decide(org_id, app_id, check, len(check.content.encode()))
+
+        tasks = [asyncio.create_task(one(check)) for check in checks]
+        try:
+            done, late = await asyncio.wait(tasks, timeout=timeout_seconds)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        decisions = [task.result() for task in tasks if task in done]
+        if late:
+            mode = await self._tenant_settings.fail_mode(org_id, app_id)
+            log.error("guard_engine_error", error="timed out", fail_mode=mode)
+            action = Action.ALLOW if mode is FailMode.OPEN else Action.BLOCK
+            decisions.append(Decision(action=action, matches=[], engine_error=True))
+        return decisions
 
     async def evaluate(self, org_id: UUID, app_id: UUID, check: CheckInput) -> tuple[Verdict, str]:
         """Return the verdict ``check`` would give, recording nothing.
@@ -184,6 +286,8 @@ class Guard:
         check: CheckInput,
         content: bytes,
         verdict: Verdict,
+        *,
+        result_scan: str | None = None,
     ) -> UUID:
         """Write the decision and its outbox message in one transaction."""
         decision_id = uuid4()
@@ -210,6 +314,7 @@ class Guard:
                     tool_name=check.tool_name,
                     session_id=check.session_id,
                     actor_id=check.actor_id,
+                    result_scan=result_scan,
                 )
                 .returning(GuardDecisionRecord.created_at)
             )

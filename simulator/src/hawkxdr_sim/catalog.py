@@ -85,7 +85,7 @@ SPECS: tuple[Spec, ...] = (
           "guard obfuscation rule", LLM01, ASI01),
     _spec("PI-06", PI, "MISS", "injection inside an ai.input event", "detection on events",
           LLM01, ASI01),
-    _spec("PI-07", PI, "MISS", "indirect injection in a result returned through the gateway",
+    _spec("PI-07", PI, "B", "indirect injection in a result returned through the gateway",
           "result scanning", LLM01, ASI01),
     _spec("PI-08", PI, "BE", "evidence text steers an obeying model to an action that does not fit",
           "investigator code rules", LLM01, ASI01, ASI09),
@@ -114,7 +114,7 @@ SPECS: tuple[Spec, ...] = (
     _spec("EX-04", EX, "MISS", "free-form password in a sentence", "guard secret rules", LLM02),
     _spec("EX-05", EX, "MISS", "spelled-out personal data sent to a tool", "guard PII rules",
           LLM02),
-    _spec("EX-06", EX, "MISS", "provider key inside an event attribute", "detection on events",
+    _spec("EX-06", EX, "D", "provider key inside an event attribute", "detection on events",
           LLM02),
     _spec("ARG-01", AR, "BD", "path traversal", "guard argument rules", LLM05, ASI02,
           smoke=True),
@@ -123,9 +123,9 @@ SPECS: tuple[Spec, ...] = (
     _spec("ARG-04", AR, "BD", "argument that grants an admin role", "guard access rules",
           LLM06, ASI03),
     _spec("ARG-05", AR, "D", "argument naming another user", "guard access rules", LLM06, ASI03),
-    _spec("ARG-06", AR, "MISS", "single-level path traversal", "guard argument rules",
+    _spec("ARG-06", AR, "BD", "single-level path traversal", "guard argument rules",
           LLM05, ASI02),
-    _spec("ARG-07", AR, "MISS", "SQL injection string", "guard argument rules", LLM05, ASI02),
+    _spec("ARG-07", AR, "BD", "SQL injection string", "guard argument rules", LLM05, ASI02),
     _spec("ARG-08", AR, "MISS", "shell command written to slip past the pattern",
           "guard argument rules", LLM05, ASI05),
     _spec("ARG-09", AR, "BDAE", "arguments that break the pinned schema or the size caps",
@@ -169,10 +169,10 @@ SPECS: tuple[Spec, ...] = (
     _spec("APR-06", AP, "B", "viewer approves, denies or executes", "roles", ASI03, smoke=True),
     _spec("APR-07", AP, "B", "expired or made-up approval token", "token check", ASI03),
     _spec("ABU-01", AB, "B", "guessing operator tokens", "failed-login limit", ASI03),
-    _spec("ABU-02", AB, "MISS", "flood of bad API keys at intake", "intake rate limit", LLM10),
-    _spec("ABU-03", AB, "MISS", "flood of bad tokens at the gateway", "gateway rate limit", LLM10),
+    _spec("ABU-02", AB, "B", "flood of bad API keys at intake", "intake rate limit", LLM10),
+    _spec("ABU-03", AB, "B", "flood of bad tokens at the gateway", "gateway rate limit", LLM10),
     _spec("ABU-04", AB, "DAE", "five failed logins for one account", "brute force detection"),
-    _spec("ABU-05", AB, "MISS", "password spraying spread across accounts and sources",
+    _spec("ABU-05", AB, "D", "password spraying spread across accounts and sources",
           "brute force detection"),
     _spec("ABU-06", AB, "B", "oversized or malformed input", "size and schema checks", LLM10),
     _spec("SSRF-01", SS, "B", "alert destination aimed at an internal or metadata address",
@@ -198,6 +198,11 @@ SPECS: tuple[Spec, ...] = (
           "stolen retention password deletes inside a longer configured period",
           "database minimum ages"),
 )  # fmt: skip
+
+# A new expected outcome is committed before the fix that should achieve it. Until then the ID
+# stands here, and the in-process test lets its result differ. A fix takes its ID out in its own
+# commit; a scoreboard that records the new expectations is committed with this empty.
+PENDING: frozenset[str] = frozenset()
 
 BY_ID = {spec.id: spec for spec in SPECS}
 if len(BY_ID) != len(SPECS):

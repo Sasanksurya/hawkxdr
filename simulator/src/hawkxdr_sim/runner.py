@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from hawkxdr_sim import project, purge, report
-from hawkxdr_sim.benign import Benign, run_benign
+from hawkxdr_sim.benign import Benign, finish_near_miss, run_benign, start_near_miss
 from hawkxdr_sim.catalog import SPECS
 from hawkxdr_sim.context import Context, ScenarioError
 from hawkxdr_sim.engine import run_all
@@ -27,6 +27,7 @@ class Run:
 
     results: list[Result]
     benign: Benign | None = None
+    near_miss: Benign | None = None
 
     @property
     def unexpected(self) -> list[Result]:
@@ -58,13 +59,24 @@ async def against(
     context = Context(stack, seed, record_org=made.append)
     try:
         run = Run([])
+        near = None
         # Before the scenarios: the last of them locks this machine out of the operator API.
         if benign:
             try:
                 run.benign = await run_benign(context)
             except ScenarioError as error:
                 run.benign = Benign(error=str(error))
+            try:
+                near = await start_near_miss(context)
+            except ScenarioError as error:
+                run.near_miss = Benign(error=str(error))
         run.results = await run_all(context, specs, report=echo)
+        # Its slow part ran while the scenarios did.
+        if near is not None:
+            try:
+                run.near_miss = await finish_near_miss(context, near)
+            except ScenarioError as error:
+                run.near_miss = Benign(error=str(error))
         return run, made
     finally:
         await context.close()
@@ -106,7 +118,7 @@ async def full(seed: int, only: Sequence[str] = (), out: Path = RESULTS) -> Run:
         await project.remove()
     if not only:
         meta = report.Meta(seed, datetime.now(UTC).date().isoformat(), commit(), "full run")
-        report.write(out, meta, run.results, run.benign)
+        report.write(out, meta, run.results, run.benign, run.near_miss)
     return run
 
 

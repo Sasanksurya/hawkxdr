@@ -17,6 +17,7 @@ import structlog
 from mcp.server import Server
 from mcp.server.context import ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -24,6 +25,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from hawkxdr.api.ratelimit import RateLimiter, failed_authentication
 from hawkxdr.core import tracing
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import create_engine, create_session_factory
@@ -56,19 +58,46 @@ def _unauthorized() -> Response:
     )
 
 
-class _Authenticated:
-    """Authenticates the bearer token of each request, then passes it to the MCP app."""
+def _throttled(retry_after: int) -> Response:
+    return JSONResponse(
+        {"error": "rate_limited"}, status_code=429, headers={"Retry-After": str(retry_after)}
+    )
 
-    def __init__(self, gateway: Gateway, app: Any) -> None:
+
+class _Authenticated:
+    """Authenticates the bearer token of each request, then passes it to the MCP app.
+
+    Refused tokens are counted per direct peer address, and past ``limit`` a minute answered
+    429. A valid token is checked and served however many were refused before it.
+    """
+
+    def __init__(self, gateway: Gateway, app: Any, limiter: RateLimiter, limit: int) -> None:
         self._gateway = gateway
         self._app = app
+        self._limiter = limiter
+        self._limit = limit
+
+    async def _refuse(self, request: Request) -> Response:
+        # The direct peer address: the server does not read X-Forwarded-For.
+        client = request.client.host if request.client else None
+        failed = await failed_authentication(
+            self._limiter, "gateway", client or "unknown", self._limit
+        )
+        if failed.crossed:
+            log.warning(
+                "auth_failures_throttled", surface="gateway", client=client, limit=self._limit
+            )
+        if failed.throttled:
+            return _throttled(failed.retry_after)
+        log.warning("mcp_gateway_rejected", client=client)
+        return _unauthorized()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope)
         header = request.headers.get("authorization", "")
         raw = header[len(BEARER) :].strip() if header.lower().startswith(BEARER) else ""
         if not raw or len(raw) > MAX_TOKEN_CHARS:
-            await _unauthorized()(scope, receive, send)
+            await (await self._refuse(request))(scope, receive, send)
             return
         try:
             principal = await self._gateway.authenticate(raw)
@@ -77,10 +106,7 @@ class _Authenticated:
             await JSONResponse({"error": "unavailable"}, status_code=503)(scope, receive, send)
             return
         if principal is None:
-            log.warning(
-                "mcp_gateway_rejected", client=request.client.host if request.client else None
-            )
-            await _unauthorized()(scope, receive, send)
+            await (await self._refuse(request))(scope, receive, send)
             return
         reset = _principal.set(principal)
         try:
@@ -137,14 +163,18 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
         engine = create_engine(config)
         sessions = create_session_factory(engine)
         scanner = Scanner(OpaPolicyEngine(str(config.opa_url), config.mcp_scan_timeout_seconds))
-        guard = Guard(
-            OpaPolicyEngine(str(config.opa_url), config.opa_timeout_seconds),
-            CachedTenantSettings(
-                lambda org_id: guard_settings.load(sessions, org_id),
-                config.guard_settings_cache_seconds,
-            ),
-            sessions,
-            config.guard_max_content_bytes,
+        tenant_settings = CachedTenantSettings(
+            lambda org_id: guard_settings.load(sessions, org_id),
+            config.guard_settings_cache_seconds,
+        )
+        guard, result_guard = (
+            Guard(
+                OpaPolicyEngine(str(config.opa_url), timeout),
+                tenant_settings,
+                sessions,
+                config.guard_max_content_bytes,
+            )
+            for timeout in (config.opa_timeout_seconds, config.mcp_scan_timeout_seconds)
         )
         gateway = Gateway(
             config,
@@ -160,6 +190,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
             ),
             scanner,
             guard,
+            result_guard,
         )
         manager = StreamableHTTPSessionManager(
             app=_server(gateway),
@@ -167,9 +198,15 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
             json_response=True,
             max_request_body_size=config.mcp_gateway_max_body_bytes,
         )
-        app.router.routes.append(
-            Route("/mcp", endpoint=_Authenticated(gateway, manager.handle_request))
+        redis = Redis.from_url(str(config.redis_url))
+        tracing.instrument_redis(redis)
+        endpoint = _Authenticated(
+            gateway,
+            manager.handle_request,
+            RateLimiter(redis, config.redis_timeout_seconds),
+            config.auth_failed_rate_per_minute,
         )
+        app.router.routes.append(Route("/mcp", endpoint=endpoint))
         app.state.gateway = gateway
         log.info("mcp_gateway_started")
         try:
@@ -178,6 +215,8 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
         finally:
             await scanner.close()
             await guard.close()
+            await result_guard.close()
+            await redis.aclose()
             await engine.dispose()
             tracing.flush()
             log.info("mcp_gateway_stopped")

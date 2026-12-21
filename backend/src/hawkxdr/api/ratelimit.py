@@ -1,7 +1,8 @@
-"""Fixed-window counters in Redis, for the operator API.
+"""Fixed-window counters in Redis.
 
-One atomic script per hit. If Redis cannot answer, the caller is told (and answers 503): a limit
-that cannot be checked is not skipped.
+One atomic script per hit. If Redis cannot answer, the caller is told. The operator API then
+answers 503: a limit that cannot be checked is not skipped. :func:`failed_authentication` only
+ever runs on a request that is already refused, so there the refusal simply stands.
 """
 
 import asyncio
@@ -56,3 +57,30 @@ class RateLimiter:
         except (RedisError, OSError, TimeoutError) as error:
             raise RateLimitUnavailable from error
         return Hit(0 if value is None else int(value), max(int(ttl), 1))
+
+
+@dataclass(frozen=True, slots=True)
+class FailedAuth:
+    """What to do about one refused credential."""
+
+    throttled: bool
+    """Past the limit: answer 429 where the caller can take it."""
+    crossed: bool
+    """The first attempt past the limit in this window: worth one log line."""
+    retry_after: int
+
+
+async def failed_authentication(
+    limiter: RateLimiter, surface: str, peer: str, limit: int
+) -> FailedAuth:
+    """Count a refused API key or agent token against the direct address it came from.
+
+    Call it only after a credential was refused, so a valid one is never counted, delayed or
+    turned away. ``surface`` keeps the counts of the API and the gateway apart. If the counter
+    cannot be reached the attempt is not throttled: it is refused either way.
+    """
+    try:
+        hit = await limiter.hit(f"hawkxdr:rl:authfail:{surface}:{peer}")
+    except RateLimitUnavailable:
+        return FailedAuth(throttled=False, crossed=False, retry_after=WINDOW_SECONDS)
+    return FailedAuth(hit.count > limit, hit.count == limit + 1, hit.retry_after)

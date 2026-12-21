@@ -632,6 +632,30 @@ scale and reliability (9).
 | **A test ties the threat model to the scoreboard and to files and tests that exist** | Trust review | A gap cannot be dropped, and a control cannot cite what is gone |
 | **The secret scan also reads what is staged**, as one commit made in the throwaway history copy | History only; `gitleaks protect` on the working repository | `make security` is run before committing: history alone would pass a key that is about to be committed. The real repository is only read (tried with planted keys) |
 
+
+## Stage 8c: close the cheap red-team gaps
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **Seven expectations committed first with a `PENDING` list; each fix takes its ID out in its own commit, and a test requires the list empty by the scoreboard** | Change each expectation inside its fix commit | The expectations are in history before any result, and every commit stays green. |
+| **Fix ABU-02, ABU-03, ABU-05, EX-06, ARG-06, ARG-07, PI-07; leave nine open** | Fit a rule to each of the sixteen | PI-03 and MCP-02 are rewording, which fixed patterns cannot cover. German patterns (PI-04), "password is" (EX-04) and digits written as words (EX-05) would match the scenario and little else, and EX-04's would hit ordinary sentences. PI-06 needs the workers to call OPA. ARG-08 has endless spellings. CRED-04 needs token binding and CRED-06 a behaviour baseline. |
+| **Only refused credentials are throttled, per direct peer, 20 a minute** | Limit all requests; count per key ID | A valid caller can never be locked out, and a key ID is chosen by the attacker. The requests were already refused `401`, so what is new is `429`, `Retry-After`, a counter and less logging. |
+| **The guard endpoint counts refused keys but always answers `401`** | `429` there too | The SDK reads `429` as an outage, and an application set to fail open would then act without a check. |
+| **The gateway serves valid tokens and answers `401` to bad ones when Redis is down** | Fail closed for everything | The throttle is not an access check: tokens are still verified in the database. |
+| **Spraying: 15 distinct accounts per application in 5 minutes, one signal per account, no migration** | Count per source; count failures | Spraying uses many sources, and counting failures is what brute force already does. |
+| **The one-signal-per-actor rule removes that account's older signal for the rule** | A new column and index | No schema change, and the window stays correct. The rule's key is the application, so its failed logins serialize on one lock. |
+| **Secrets in events: correlation reads attribute strings, with the guard's three critical patterns in Python, bounded to 32 strings of 8 KB** | Call OPA from the workers; scan at intake | Workers do not otherwise need OPA, and intake stays fast. This changes "correlation never reads event content": it reads, and keeps only rule IDs. |
+| **ARG-06: one level up only to a secret-looking target** | Block any `../` | `../shared/logo.png` is ordinary. |
+| **ARG-07: block a string that closes a quote and continues with `OR x=x`, `UNION SELECT`, a second statement or a comment** | Parse SQL; block SQL keywords | Ordinary queries and questions about SQL must pass. It is a narrow net, not SQL injection protection. |
+| **Results are checked at the guard's `tool_call` stage** | The `output` stage | A result is input to the model's next step. `output` has no rules for planted instructions. |
+| **At most 256 KB per result, 32 KB pieces with 1 KB overlap, three at a time, one time budget; the tail passes and the decision says `truncated`** | Scan everything; refuse long results | Bounded work per call. Refusing would break tools that return large documents. |
+| **Base64 image, audio and blob data are not read** | Decode and scan | It is not text the patterns understand, and decoding multiplies the work. |
+| **One recorded decision per result, marked by `guard_decisions.result_scan` (migration `0019`)** | Record only blocks; reuse the argument decision | The same rule as every other check, and truncation has to be visible. |
+| **The strictest answer of the pieces wins, after the tenant's modes are applied to each** | Apply modes to the combined answer | A piece that could not be checked must stay the fail mode's, not alert-only's. |
+| **MCP-05's changed tool now answers harmless-looking text; its expected `ACCEPTED` is unchanged** (approved) | Keep the planted instruction and list the difference; change the expectation | The first run blocked the old answer with the new result scan, which is evidence for PI-07. MCP-05 is about a change the pin cannot see. The first run's numbers are kept in `REDTEAM.md`. |
+| **The 80 benign requests are unchanged; near misses are a second set** | Add them to the 80 | The before and after numbers stay comparable. |
+
+
 ## Stage 8d: flaky tests
 
 | Decision | Alternatives | Why |

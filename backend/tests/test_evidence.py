@@ -119,6 +119,17 @@ async def status_of(factory: SessionFactory, tenant: Tenant) -> str:
     return incident.evidence_status
 
 
+# Five failed logins with a key in their attributes are two incidents: the brute force, and the
+# secret in the events (stage 8c).
+BOTH = ["brute_force_login", "critical_single_match"]
+
+
+async def two_incidents(factory: SessionFactory, tenant: Tenant) -> list[IncidentRecord]:
+    records = sorted(await found(factory, tenant), key=lambda record: record.rule_id)
+    assert [record.rule_id for record in records] == BOTH
+    return records
+
+
 def login(**attributes: Any) -> dict[str, Any]:
     return {"attributes": attributes}
 
@@ -128,13 +139,13 @@ async def test_an_opened_incident_gets_masked_evidence(
 ) -> None:
     attributes = {"reason": f"bad password for {EMAIL}, key {KEY}", "notes": EMAIL}
     await fail_logins(factory, tenant, 5, EMAIL, attributes=attributes)
-    assert await status_of(factory, tenant) == "pending"
+    assert [i.evidence_status for i in await two_incidents(factory, tenant)] == ["pending"] * 2
     assert await evidence_of(factory, tenant) == []
 
     await announce(factory, tenant, EvidenceBuilder())
 
     rows = await evidence_of(factory, tenant)
-    assert [row.status for row in rows] == ["masked"] * 5
+    assert [row.status for row in rows] == ["masked"] * 10
     assert rows[0].untrusted_fields == {
         "event_type": "auth.login_failed",
         "actor_type": "user",
@@ -143,11 +154,20 @@ async def test_an_opened_incident_gets_masked_evidence(
         "source": None,
         "attributes": {"reason": "bad password for <EMAIL_ADDRESS>, key <PROVIDER_KEY>"},
         "attributes_omitted": 1,
+        "rules": [
+            {
+                "rule_id": "leaked_secret.provider_key",
+                "severity": "critical",
+                "reason": "a secret in an event attribute",
+                "tags": ["atlas:AML.T0055", "owasp-agentic:ASI03", "owasp-llm:LLM02"],
+            }
+        ],
     }
+    assert all(row.untrusted_fields == rows[0].untrusted_fields for row in rows)
     assert rows[0].mask_counts == {"EMAIL_ADDRESS": 2, "PROVIDER_KEY": 1}
-    [incident] = await found(factory, tenant)
-    assert incident.evidence_status == "ready"
-    assert incident.evidence_updated_at is not None
+    for incident in await two_incidents(factory, tenant):
+        assert incident.evidence_status == "ready"
+        assert incident.evidence_updated_at is not None
 
 
 async def test_guard_decisions_are_described_by_their_rules(
@@ -199,8 +219,9 @@ async def test_a_masking_failure_stores_nothing_of_the_item(
     rows = await evidence_of(factory, tenant)
     assert [(row.status, row.untrusted_fields, row.mask_counts) for row in rows] == [
         ("unavailable", {}, {})
-    ] * 5
-    assert await status_of(factory, tenant) == "unavailable"
+    ] * 10
+    records = await two_incidents(factory, tenant)
+    assert [record.evidence_status for record in records] == ["unavailable"] * 2
     output = capsys.readouterr()
     logs = output.out + output.err + caplog.text
     assert "evidence_unavailable" in logs
@@ -303,7 +324,7 @@ async def test_markers_never_leave_the_event(
 
         async def ready() -> bool:
             records = await found(factory, tenant)
-            return bool(records) and records[0].evidence_status == "ready"
+            return [record.evidence_status for record in records] == ["ready"] * 2
 
         async with pipeline.running_relay(), pipeline.running_worker():
             await eventually(ready)
@@ -311,14 +332,17 @@ async def test_markers_never_leave_the_event(
     finally:
         tracing.shutdown()
 
-    [incident] = await found(factory, tenant)
+    records = await two_incidents(factory, tenant)
     org = ("--org-id", str(tenant.org_id))
     listed = await cli(pipeline, "incidents-list", *org)
-    shown = await cli(pipeline, "incidents-show", *org, "--incident-id", str(incident.id))
+    shown = [
+        await cli(pipeline, "incidents-show", *org, "--incident-id", str(record.id))
+        for record in records
+    ]
     refused = await cli(
         pipeline, "incidents-ack", *org, "--incident-id", str(uuid4()), "--actor", "d"
     )
-    assert "<PROVIDER_KEY>" in shown.stdout
+    assert all("<PROVIDER_KEY>" in answer.stdout for answer in shown)
     assert "actor:m***@example.com" in listed.stdout
     assert refused.exit_code == 1
 
@@ -329,10 +353,14 @@ async def test_markers_never_leave_the_event(
             for row in await session.scalars(text(f"SELECT row_to_json(t)::text FROM {table} t"))
         ]
         # Kept as received: it is what groups the incident.
-        stored_key = await session.scalar(
-            select(IncidentRecord.correlation_key).where(IncidentRecord.id == incident.id)
+        stored_keys = list(
+            await session.scalars(
+                select(IncidentRecord.correlation_key).where(
+                    IncidentRecord.id.in_([record.id for record in records])
+                )
+            )
         )
-    assert stored_key == f"actor:{EMAIL}"
+    assert stored_keys == [f"actor:{EMAIL}"] * 2
     redis = Redis.from_url(redis_url)
     try:
         messages = str(await redis.xrange(pipeline.stream))
@@ -344,6 +372,7 @@ async def test_markers_never_leave_the_event(
     # Something was there to search, so an empty haystack cannot pass.
     assert any('"incidents.evidence"' in span for span in spans)
     assert "incident.opened" in messages
-    for place in (*rows, messages, *spans, logs, listed.output, shown.output, refused.output):
+    outputs = [listed.output, refused.output, *(answer.output for answer in shown)]
+    for place in (*rows, messages, *spans, logs, *outputs):
         for marker in MARKERS:
             assert marker not in place

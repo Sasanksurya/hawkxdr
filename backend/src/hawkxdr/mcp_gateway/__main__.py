@@ -19,6 +19,9 @@ def main() -> None:
         log_config=None,
         access_log=False,
         server_header=False,
+        # Off, as in the API: uvicorn would otherwise take the peer address, which refused
+        # tokens are counted against, from X-Forwarded-For when the peer is 127.0.0.1.
+        proxy_headers=False,
         timeout_graceful_shutdown=20,
     )
 
