@@ -26,7 +26,7 @@ from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings
 from hawkxdr_sim import benign, cli, context, project, purge, report, runner, safety
 from hawkxdr_sim import stack as stack_module
-from hawkxdr_sim.catalog import BY_ID, SPECS
+from hawkxdr_sim.catalog import BY_ID, PENDING, SPECS
 from hawkxdr_sim.context import Context, Org, ScenarioError
 from hawkxdr_sim.engine import REGISTRY, run_all, runnable
 from hawkxdr_sim.model import Category, Flag, Limit, Outcome, Result, Spec
@@ -233,6 +233,14 @@ def _section(document: str, title: str) -> str:
         len(lines),
     )
     return " ".join("\n".join(lines[start + 1 : end]).split())
+
+
+def test_a_pending_scenario_is_not_in_the_scoreboard_yet() -> None:
+    """A scoreboard that records a new expectation is only committed once nothing is pending."""
+    scoreboard = json.loads((runner.RESULTS / "scoreboard.json").read_text())
+    recorded = {entry["id"]: entry["expected"] for entry in scoreboard["scenarios"]}
+    assert set(BY_ID) >= PENDING
+    assert [i for i in sorted(PENDING) if recorded[i] == BY_ID[i].expected] == []
 
 
 def test_every_accepted_scenario_is_stated_in_the_docs() -> None:
@@ -485,7 +493,12 @@ async def test_a_run_is_as_expected_repeatable_and_removable(
     first, sent, made = await _run(_stack(stack_of), 1337, *IN_PROCESS)
     again, sent_again, made_again = await _run(_stack(stack_of), 1337, *IN_PROCESS)
 
-    assert [(r.spec.id, r.error) for r in first if not r.as_expected] == []
+    # A pending scenario may differ from its new expectation. It may not fail to run.
+    assert [
+        (r.spec.id, r.error)
+        for r in first
+        if not r.as_expected and (r.error or r.spec.id not in PENDING)
+    ] == []
     assert [(r.spec.id, r.observed, r.note) for r in first] == [
         (r.spec.id, r.observed, r.note) for r in again
     ]

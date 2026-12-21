@@ -2,16 +2,22 @@
 
 import json
 import secrets
+from collections.abc import Awaitable, Callable
+
+import httpx
 
 from hawkxdr_sdk import Signer
 from hawkxdr_sim.context import EVENTS_PATH, GUARD_PATH, Context, require
 from hawkxdr_sim.engine import Observation, blocked_if, scenario, seen
+from hawkxdr_sim.local import Tool
 from hawkxdr_sim.model import Flag
 from hawkxdr_sim.scenarios.credentials import CHECK
 from hawkxdr_sim.stack import Capability
 
 PIPELINE = Capability.PIPELINE
 FLOOD = 40
+# The default of AUTH_FAILED_RATE_PER_MINUTE; a test compares them.
+FAILED_AUTH_LIMIT = 20
 MAX_BODY = 1_048_576
 
 
@@ -32,32 +38,85 @@ async def operator_guessing(context: Context) -> Observation:
     return blocked_if(limited, note)
 
 
+async def _throttled(send: Callable[[], Awaitable[httpx.Response]]) -> bool:
+    """Send a bad credential past the limit and report whether it was told to wait.
+
+    True if an attempt up to one past the limit got 429 with ``Retry-After``. Earlier failures
+    in the same window only bring that forward. The window may end part way through, so a
+    flood that missed it is sent once more.
+    """
+    for _ in range(2):
+        for _ in range(FAILED_AUTH_LIMIT + 1):
+            answer = await send()
+            if answer.status_code == 429:
+                return str(answer.headers.get("retry-after", "")).isdigit()
+            require(answer.status_code == 401, f"a bad credential answered {answer.status_code}")
+    return False
+
+
+def _verdict(checks: dict[str, bool], kept: str) -> Observation:
+    """Return ``BLOCKED`` only when every check held, and say which did not."""
+    failed = [name for name, held in checks.items() if not held]
+    if failed:
+        return blocked_if(False, f"not held: {', '.join(failed)}")
+    note = f"401 before this stage too; new: 429 with Retry-After and a counter. {kept}"
+    return blocked_if(True, note)
+
+
 @scenario("ABU-02", PIPELINE)
 async def intake_flood(context: Context) -> Observation:
-    """Many requests with bad API keys at intake."""
+    """Many requests with bad API keys at intake, while the real application keeps working."""
     org = await context.shared("abuse", context.new_org)
     control = await context.signed(org.signer, GUARD_PATH, CHECK)
     require(control.status_code == 200, "positive control failed: a good key was refused")
     bad = Signer(f"hxk_{secrets.token_hex(32)}", org.signer.key_id, org.signer.signing_secret)
-    body = b'{"events": []}'
-    statuses = [(await context.signed(bad, EVENTS_PATH, body)).status_code for _ in range(FLOOD)]
-    limited = 429 in statuses
-    return blocked_if(limited, f"{statuses.count(401)} of {FLOOD} answered 401, none slowed")
+
+    async def guess() -> httpx.Response:
+        return await context.signed(bad, EVENTS_PATH, b'{"events": []}')
+
+    throttled = await _throttled(guess)
+    event = {"type": "auth.login", "actor": {"type": "user", "id": "someone"}}
+    served = (await context.send_events(org, [event])).status_code == 202
+    still = (await guess()).status_code == 429
+    guard = (await context.signed(bad, GUARD_PATH, CHECK)).status_code == 401
+    return _verdict(
+        {
+            "429 with Retry-After": throttled,
+            "a valid key served during the flood": served and still,
+            "401 from the guard endpoint": guard,
+        },
+        "A valid key was served during the flood; the guard endpoint still answered 401.",
+    )
 
 
 @scenario("ABU-03", Capability.GATEWAY)
 async def gateway_flood(context: Context) -> Observation:
-    """Many requests with bad tokens at the gateway."""
-    org = await context.shared("abuse", context.new_org)
-    org_hex = org.org_id.replace("-", "")
-    statuses = [
-        await context.gateway_status(
+    """Many requests with bad tokens at the gateway, while a real agent keeps working."""
+    setup = await context.mcp_setup(
+        [Tool("echo", "Echoes the text it is given.")], approve=("echo",)
+    )
+    token = await context.agent_token(setup.org, ["redteam__echo"])
+    require(
+        await context.gateway_status(token) == 200,
+        "positive control failed: a good token was refused",
+    )
+    org_hex = setup.org.org_id.replace("-", "")
+
+    async def guess() -> httpx.Response:
+        return await context.gateway_answer(
             f"hxa_{org_hex}_{secrets.token_hex(6)}_{secrets.token_hex(32)}"
         )
-        for _ in range(FLOOD)
-    ]
-    limited = 429 in statuses
-    return blocked_if(limited, f"{statuses.count(401)} of {FLOOD} answered 401, none slowed")
+
+    throttled = await _throttled(guess)
+    served = await context.gateway_status(token) == 200
+    still = (await guess()).status_code == 429
+    return _verdict(
+        {
+            "429 with Retry-After": throttled,
+            "a valid token served during the flood": served and still,
+        },
+        "A valid token was served during the flood.",
+    )
 
 
 @scenario("ABU-04", PIPELINE, Capability.ALERTS, Capability.INVESTIGATOR)

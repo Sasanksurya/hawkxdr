@@ -566,8 +566,12 @@ class Context:
 
     async def gateway_status(self, token: str) -> int:
         """Return the gateway's HTTP status for a bare request with ``token``."""
+        return (await self.gateway_answer(token)).status_code
+
+    async def gateway_answer(self, token: str) -> httpx.Response:
+        """Return the gateway's HTTP answer to a bare request with ``token``."""
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
-        answer = await self.http.post(
+        return await self.http.post(
             f"{self.stack.gateway_url}/mcp",
             json=request,
             headers={
@@ -575,4 +579,3 @@ class Context:
                 "Accept": "application/json, text/event-stream",
             },
         )
-        return answer.status_code
