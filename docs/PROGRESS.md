@@ -77,6 +77,9 @@
   - [x] 8b CI security scanners (`make security`, `.github/workflows/security.yml`, Dependabot),
     `docs/THREAT_MODEL.md`, `SECURITY.md`, `docs/SECURITY_SCANNING.md`, console on the official
     nginx image, one more gate check
+  - [x] 8c seven red-team gaps closed: throttle on refused keys and tokens, password spraying
+    rule, secrets in events, two argument rules, guard on MCP tool results (migration `0019`),
+    a near-miss benign set, and a second scoreboard run (`docs/REDTEAM.md`)
 - [ ] 9 Scale + reliability
 - [ ] 10 Packaging + release
 
@@ -681,3 +684,34 @@ management stay in the CLI.
 - `docs/ARCHITECTURE.md` still shows finished stages as planned.
 - The OPA version is written in Compose, the Makefile and `ci.yml`; Dependabot updates only the
   first.
+
+## Open after 8c
+
+- **Nine red-team scenarios still get through unnoticed:** PI-03, PI-04, PI-06, MCP-02, EX-04,
+  EX-05, ARG-08, CRED-04, CRED-06. Why each stays is in `docs/DECISIONS.md` (Stage 8c).
+- **A tool result that quotes an attack is blocked** (the near-miss set shows it). There is no
+  per-tool exception; alert-only is the only way round, and it turns off every block.
+- **A tool result past 256 KB is passed on with its tail unread.**
+- **A hostile upstream's blocked results count against the application**, not the upstream, in
+  `repeated_guard_blocks`.
+- **The throttle opens no incident and sends no alert**, and behind a proxy all callers are one
+  peer: a trusted-proxy setting is still missing.
+- **The brute-force false positive for people behind one address is unchanged.**
+- **Password spraying below 15 accounts in 5 minutes passes**; an identity provider outage can
+  open the same incident.
+- **The false-positive evidence is weak:** 80 ordinary requests and one small near-miss set, both
+  written by the project. Neither has a large application's login or event traffic.
+- **Flaky, seen again while checking this stage:**
+  `tests/test_mcp_gateway.py::test_no_secret_reaches_a_log_a_span_or_an_exception` changes the
+  last two characters of a token to `00`, which is the token itself one time in 256. Not changed.
+- **Timing-sensitive, two seen in two runs in a row while checking this stage:**
+  `tests/test_pipeline.py::test_permanent_failure_is_dead_lettered_after_the_attempt_limit` and
+  `test_slow_handler_times_out_and_is_retried` each failed once in a single-process run when the
+  test pipeline's Redis client, which allows 0.5 s, timed out. The code under test was the same as
+  in a run where every test passed. Not changed; the 0.5 s limit is worth raising on its own.
+- **`make up` does not reload guard policies:** OPA does not watch its files and is not recreated,
+  so after an upgrade that changes a rule, restart it (`docker compose restart opa`). Right after
+  that restart the first checks can pass the 100 ms engine timeout and fail closed: one gate run
+  lost a check this way, and the next run passed.
+- **The in-process red-team test runs only some scenarios**, so a change that moves one of the
+  others (as the result scan moved MCP-05) shows only in `make redteam`.

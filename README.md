@@ -72,9 +72,13 @@ Send an `auth.login_failed` event for every failed sign-in:
 | `actor.id` | The account that was tried. |
 | `source` | Where the attempt came from, such as an IP address. Optional, but without it one source trying many accounts is not seen. |
 
-Never put the password or token that was tried anywhere in an event. Correlation reads only
-these two fields, not `attributes`. Failed authentication against HawkXDR's own API keys is
-not counted yet.
+Never put the password or token that was tried anywhere in an event. The failed-login rules read
+only these two fields. Separately, the first 8 KB of up to 32 strings in any event's `attributes`
+are searched for a provider key, a private key or a connection string with a password; a find
+opens a critical incident that names the rule, never the value.
+
+Refused HawkXDR API keys and agent tokens are answered `401`, and past 20 a minute from one
+address `429`. That is a throttle, not a report: it opens no incident.
 
 ```bash
 uv run --no-project --python 3.12 --with ./sdk python examples/failed_login.py
@@ -130,8 +134,9 @@ hawkxdr-admin guard-settings-set --org-id <org> --actor <your name> --dry-run
 | Rule | Opens when | Severity |
 |---|---|---|
 | `brute_force_login` | 5 failed logins for one actor, or from one source, within 5 minutes | high, critical from the 20th |
+| `password_spraying` | 15 different accounts of one application with a failed login within 5 minutes (`PASSWORD_SPRAYING_THRESHOLD`, `PASSWORD_SPRAYING_WINDOW_SECONDS`) | high |
 | `repeated_guard_blocks` | 5 blocked checks by one actor or session within 10 minutes | medium |
-| `critical_single_match` | one check matches a leaked provider key, private key or connection string | critical |
+| `critical_single_match` | one check matches a leaked provider key, private key or connection string, or an event holds one in an attribute | critical |
 
 Later items join the incident until the rule's window passes with none (1 hour for critical
 matches) or someone resolves it. Statuses go `open` → `acknowledged` → `resolved`, or `open` →
@@ -158,7 +163,8 @@ model built into the image; nothing is downloaded or called at runtime.
   `password`. Actors, sessions and sources are shortened (`a***@example.com`, `203.0.x.x`).
 - Read from an event: `content` (`ai.input`, `ai.output`); `tool`, `arguments`
   (`ai.tool_call`); `resource`, `action`, `record_id` (`data.record_access`); `outcome`,
-  `reason`, `username`, `email` (`auth.*`). Other attributes are only counted.
+  `reason`, `username`, `email` (`auth.*`). Other attributes are only counted. For an event
+  that held a secret, the matching rule is listed, not the value.
 - At most 20 items per incident, 500 characters per field and 2 KB per item.
 - If an item cannot be masked, nothing of it is stored and it is marked `unavailable`.
   `evidence_status` on the incident is `pending`, `ready` or `unavailable`.
