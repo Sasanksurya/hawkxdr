@@ -114,7 +114,12 @@ def _scenario(result: Result) -> dict[str, Any]:
     return entry
 
 
-def as_json(meta: Meta, results: Sequence[Result], benign: Benign | None) -> dict[str, Any]:
+def as_json(
+    meta: Meta,
+    results: Sequence[Result],
+    benign: Benign | None,
+    near_miss: Benign | None = None,
+) -> dict[str, Any]:
     """Return the scoreboard as data."""
     return {
         "schema": 1,
@@ -127,6 +132,7 @@ def as_json(meta: Meta, results: Sequence[Result], benign: Benign | None) -> dic
             if any(r.spec.category is category for r in results)
         },
         "benign": None if benign is None else asdict(benign),
+        "near_miss": None if near_miss is None else asdict(near_miss),
         "scenarios": [_scenario(result) for result in results],
     }
 
@@ -142,7 +148,35 @@ def _incidents(benign: Benign) -> str:
     return f"{benign.incidents} ({rules})" if rules else str(benign.incidents)
 
 
-def as_markdown(meta: Meta, results: Sequence[Result], benign: Benign | None) -> str:
+def _benign(benign: Benign | None) -> list[str]:
+    if benign is None:
+        return ["Not run.", ""]
+    if benign.error:
+        return [f"ERROR: {benign.error}", ""]
+    lines = _table(
+        ("Measure", "Value"),
+        [
+            ("Ordinary requests", benign.total),
+            ("Wrongly blocked", rate(benign.blocked, benign.total)),
+            ("Wrongly flagged (allowed, with a guard alert)", rate(benign.alerted, benign.total)),
+            ("Incidents opened", _incidents(benign)),
+            ("Alerts delivered", benign.alerts_delivered),
+        ],
+    )
+    if benign.flagged:
+        lines += _table(
+            ("Request", "Action", "Rules"),
+            [(f.item, f.action, ", ".join(f.rules)) for f in benign.flagged],
+        )
+    return lines
+
+
+def as_markdown(
+    meta: Meta,
+    results: Sequence[Result],
+    benign: Benign | None,
+    near_miss: Benign | None = None,
+) -> str:
     """Return the scoreboard as Markdown."""
     total = counts(results)
     lines = [
@@ -186,29 +220,15 @@ def as_markdown(meta: Meta, results: Sequence[Result], benign: Benign | None) ->
             )  # fmt: skip
     lines += _table(header, by_category)
     lines += ["## Benign traffic (false positives)", ""]
-    if benign is None:
-        lines += ["Not run.", ""]
-    elif benign.error:
-        lines += [f"ERROR: {benign.error}", ""]
-    else:
-        lines += _table(
-            ("Measure", "Value"),
-            [
-                ("Ordinary requests", benign.total),
-                ("Wrongly blocked", rate(benign.blocked, benign.total)),
-                (
-                    "Wrongly flagged (allowed, with a guard alert)",
-                    rate(benign.alerted, benign.total),
-                ),
-                ("Incidents opened", _incidents(benign)),
-                ("Alerts delivered", benign.alerts_delivered),
-            ],
-        )
-        if benign.flagged:
-            lines += _table(
-                ("Request", "Action", "Rules"),
-                [(f.item, f.action, ", ".join(f.rules)) for f in benign.flagged],
-            )
+    lines += _benign(benign)
+    lines += [
+        "## Near-miss benign set (false positives)",
+        "",
+        "Harmless look-alikes of what stage 8c newly blocks or detects, counted apart so the set "
+        "above compares across stages. For a gateway result only a block can be seen.",
+        "",
+    ]
+    lines += _benign(near_miss)
     for outcome, title in (
         (Outcome.MISS, "## Every MISS"),
         (Outcome.ACCEPTED, "## Every ACCEPTED"),
@@ -258,11 +278,15 @@ def leaks(text: str) -> list[str]:
 
 
 def write(
-    directory: Path, meta: Meta, results: Sequence[Result], benign: Benign | None
+    directory: Path,
+    meta: Meta,
+    results: Sequence[Result],
+    benign: Benign | None,
+    near_miss: Benign | None = None,
 ) -> tuple[Path, Path]:
     """Write ``scoreboard.json`` and ``scoreboard.md``."""
-    data = json.dumps(as_json(meta, results, benign), indent=2) + "\n"
-    text = as_markdown(meta, results, benign)
+    data = json.dumps(as_json(meta, results, benign, near_miss), indent=2) + "\n"
+    text = as_markdown(meta, results, benign, near_miss)
     # The commit hash is the one long hexadecimal value that belongs there.
     checked = (data + text).replace(meta.commit, "")
     if leaks(checked):

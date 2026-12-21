@@ -24,6 +24,7 @@ from hawkxdr.api.app import create_app
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.session import tenant_session
 from hawkxdr.core.settings import ApiSettings
+from hawkxdr.incidents.rules import password_spraying
 from hawkxdr_sim import benign, cli, context, project, purge, report, runner, safety
 from hawkxdr_sim import stack as stack_module
 from hawkxdr_sim.catalog import BY_ID, PENDING, SPECS
@@ -566,3 +567,24 @@ async def test_the_admin_session_reports_a_failed_command(
         assert "org_id" in await admin("create-org", f"redteam-{uuid4().hex[:16]}")
     finally:
         await admin.close()
+
+
+# --- the near-miss benign set (stage 8c) ----------------------------------------------------------
+
+
+def test_the_mistyping_accounts_are_never_a_spray_within_the_window() -> None:
+    rule = password_spraying.rule
+    within = int(rule.window.total_seconds() // benign.MISTYPE_GAP_SECONDS) + 1
+    assert rule.threshold <= benign.MISTYPING_ACCOUNTS, "too few accounts to be a near miss"
+    assert within < rule.threshold
+
+
+def test_the_near_miss_set_is_reported_apart_from_the_benign_one() -> None:
+    near = benign.Benign(total=3, blocked=1, flagged=[benign.Flagged("a quote", "denied: x")])
+    text_out = report.as_markdown(META, [], benign.Benign(total=80), near)
+    first, second = text_out.split("## Near-miss benign set")
+    assert "Ordinary requests | 80" in first
+    assert "Wrongly blocked | 1/3 (33%)" in second
+    assert "| a quote | denied: x |" in second
+    data = report.as_json(META, [], None, near)
+    assert (data["benign"], data["near_miss"]["total"]) == (None, 3)
