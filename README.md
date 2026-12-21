@@ -1,10 +1,53 @@
 # HawkXDR
 
 Open-source, multi-tenant security platform for AI apps and AI agents.
-AI investigates, policy blocks, a human approves, the system acts and proves it worked.
+**AI investigates, policy blocks, a human approves, the system acts and proves it worked.**
 
-Early development: see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/PROGRESS.md](docs/PROGRESS.md).
+Built stage by stage in public. Stages 1 to 8 are done: intake, guard, incidents, AI investigator,
+human approvals, executor, audit chain, retention, operator console, an attack simulator and
+security scanning. Scale testing and packaging come next. See [docs/PROGRESS.md](docs/PROGRESS.md)
+for what is done and what is open, and [docs/DECISIONS.md](docs/DECISIONS.md) for why.
+
+## How it works
+
+```mermaid
+flowchart LR
+    App["AI app or agent"] -->|"signed events, SDK"| API["API"]
+    App -->|"tool calls"| GW["MCP gateway"]
+    API --> Guard["Inline guard (OPA policy)"]
+    GW --> Guard
+    API --> PG[("Postgres, row-level security")]
+    PG --> Relay["Outbox relay"] --> Bus["Redis stream"] --> Workers["Workers and detection"]
+    Workers --> Inc["Incidents and alerts"]
+    Inc --> Inv["AI investigator (LangGraph)"]
+    Inv --> Human["Human approval in the console"]
+    Human --> Exec["Executor and verify"]
+    Audit["Audit hash chain"] -.- Exec
+    Audit -.- Human
+```
+
+- **Every tenant is isolated** with forced row-level security. Cross-tenant attacks are part of
+  the red team.
+- **Policy fails closed.** The guard blocks before the model sees an instruction or a secret.
+- **The model only advises.** Code rules limit its choices, and a person approves every action.
+- **Every action is checked after it runs**, and recorded in a tamper-evident audit chain.
+
+## Measured, not claimed
+
+These are HawkXDR's own scenarios, written by the people who built it. They are not a benchmark
+and not an independent test. Method and every gap are in [docs/REDTEAM.md](docs/REDTEAM.md).
+
+| What | Result |
+|---|---|
+| Attack scenarios (seeded, repeatable) | 82: 57 blocked (70%), 67 blocked or noticed (82%) |
+| Cross-tenant, approval abuse, SSRF | 17 of 17, 7 of 7, 4 of 4 blocked |
+| Known gaps | 9 still open and listed, 6 accepted design limits |
+| Ordinary traffic | 0 of 80 wrongly blocked, 4 of 80 flagged |
+| Tests | 1,809 backend, 89 console, 59 stack checks (`make gate`) |
+
+The AI investigator is measured too: on 50 clean cases its final action was acceptable 76% of the
+time, about the same as always escalating (72%). The code rules around the model matter more than
+the model. See [docs/EVALS.md](docs/EVALS.md).
 
 ## Requirements
 
