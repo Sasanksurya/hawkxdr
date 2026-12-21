@@ -191,6 +191,14 @@ class AgentTokenSettings(_EnvSettings):
         return self
 
 
+class AuthThrottleSettings(_EnvSettings):
+    """Throttling of refused API keys and agent tokens, at intake and at the gateway."""
+
+    # Refused credentials per minute from one direct peer address before the answer is 429.
+    # A valid credential is never counted.
+    auth_failed_rate_per_minute: int = Field(default=20, ge=1, le=100_000)
+
+
 class OperatorSettings(_EnvSettings):
     """Lifetimes of operator and approval tokens, and the operator API's rate limits."""
 
@@ -262,6 +270,7 @@ class ApiSettings(
     OperatorSettings,
     ExecutorSettings,
     AlertSendSettings,
+    AuthThrottleSettings,
 ):
     """Settings for the HTTP API process."""
 
@@ -543,8 +552,13 @@ class McpGatewaySettings(
     McpScanSettings,
     AgentTokenSettings,
     GuardSettings,
+    AuthThrottleSettings,
 ):
     """Settings for the MCP gateway process. ``DATABASE_URL`` uses the ``hawkxdr_app`` role."""
+
+    # Counts refused tokens only. A valid token is served whether Redis answers or not.
+    redis_url: RedisDsn
+    redis_timeout_seconds: float = Field(default=2.0, gt=0)
 
     mcp_gateway_host: str = "127.0.0.1"
     mcp_gateway_port: int = Field(default=8100, ge=1, le=65535)

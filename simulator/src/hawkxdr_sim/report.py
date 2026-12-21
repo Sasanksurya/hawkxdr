@@ -37,8 +37,6 @@ MEANINGS = {
     "CRED-04": "An agent token is a bearer secret: whoever holds it is the agent until it expires.",
     "CRED-06": "A stolen key with its secret is indistinguishable from the application.",
     "CRED-08": "An operator token is a bearer secret until it expires or is revoked.",
-    "ABU-02": "Intake has no rate limit and failed API-key logins are not counted.",
-    "ABU-03": "The gateway does not limit or report failed authentication.",
     "ABU-05": "The brute-force rule counts per account or source, not across them.",
     "AUD-03": "Without anchors kept elsewhere, a consistent rewrite cannot be seen.",
     "AUD-05": "The chain proves no change since writing, not that a record is true.",

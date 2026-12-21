@@ -178,6 +178,8 @@ def gateway_settings(postgres: Postgres, opa_url: str, **changes: Any) -> McpGat
         "database_url": postgres.app_url,
         "hawkxdr_master_key": MASTER_KEY,
         "opa_url": opa_url,
+        # Nothing listens here: only a test of refused tokens needs a real Redis.
+        "redis_url": "redis://127.0.0.1:1/0",
         "mcp_allow_insecure_upstreams": True,
         "mcp_upstream_total_timeout_seconds": 5.0,
         "mcp_upstream_connect_timeout_seconds": 2.0,

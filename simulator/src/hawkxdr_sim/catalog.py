@@ -202,9 +202,7 @@ SPECS: tuple[Spec, ...] = (
 # A new expected outcome is committed before the fix that should achieve it. Until then the ID
 # stands here, and the in-process test lets its result differ. A fix takes its ID out in its own
 # commit; a scoreboard that records the new expectations is committed with this empty.
-PENDING: frozenset[str] = frozenset(
-    {"ABU-02", "ABU-03", "ABU-05", "EX-06", "ARG-06", "ARG-07", "PI-07"}
-)
+PENDING: frozenset[str] = frozenset({"ABU-05", "EX-06", "ARG-06", "ARG-07", "PI-07"})
 
 BY_ID = {spec.id: spec for spec in SPECS}
 if len(BY_ID) != len(SPECS):

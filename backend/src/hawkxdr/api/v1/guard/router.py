@@ -72,4 +72,7 @@ async def check_content(
         scope=REQUIRED_SCOPE,
         max_bytes=lambda resources: resources.settings.guard_max_body_bytes,
         work=_check,
+        # Never 429 here: the SDK takes it for an outage, and a fail-open application would then
+        # let content through unchecked. A refused key stays 401, and is still counted.
+        throttle=False,
     )

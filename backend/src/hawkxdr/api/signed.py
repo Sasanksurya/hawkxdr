@@ -16,7 +16,7 @@ from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from hawkxdr.api import auth
+from hawkxdr.api import auth, ratelimit
 from hawkxdr.api.resources import Resources, get_resources
 from hawkxdr.api.schemas import ErrorResponse, ValidationErrorResponse, ValidationIssue
 from hawkxdr.core.crypto import DecryptionError
@@ -48,9 +48,16 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def responses(unavailable: str) -> dict[int | str, dict[str, Any]]:
+_THROTTLED = {
+    "model": ErrorResponse,
+    "description": "Too many refused requests from this address. Retry later.",
+}
+
+
+def responses(unavailable: str, *, throttled: bool = False) -> dict[int | str, dict[str, Any]]:
     """Return the refusals to document, with ``unavailable`` describing 503."""
-    return {**_RESPONSES, 503: {"model": ErrorResponse, "description": unavailable}}
+    found = {**_RESPONSES, 503: {"model": ErrorResponse, "description": unavailable}}
+    return {**found, 429: _THROTTLED} if throttled else found
 
 
 def _inline_schema(model: type[BaseModel]) -> dict[str, Any]:
@@ -137,6 +144,34 @@ def _is_missing_partition(failure: SQLAlchemyError) -> bool:
     return sqlstate == "23514" and "no partition" in str(failure.orig)
 
 
+async def _refused(
+    request: Request, resources: Resources, reason: str, *, throttle: bool
+) -> JSONResponse:
+    """Answer a request that did not authenticate, and count it against its address.
+
+    Past the limit the answer is 429 where ``throttle`` allows it, and attempts are no longer
+    logged one by one.
+    """
+    # The direct peer address, never X-Forwarded-For: a client could choose that header.
+    client = request.client.host if request.client else None
+    limit = resources.settings.auth_failed_rate_per_minute
+    failed = await ratelimit.failed_authentication(
+        ratelimit.RateLimiter(resources.redis, resources.settings.redis_timeout_seconds),
+        "api",
+        client or "unknown",
+        limit,
+    )
+    if failed.crossed:
+        log.warning("auth_failures_throttled", surface="api", client=client, limit=limit)
+    if not failed.throttled:
+        log.warning("request_rejected", reason=reason, client=client)
+    elif throttle:
+        refusal = error(429, "rate_limited")
+        refusal.headers["Retry-After"] = str(failed.retry_after)
+        return refusal
+    return error(401, "unauthorized")
+
+
 async def handle[R](
     request: Request,
     credentials: HTTPAuthorizationCredentials | None,
@@ -144,10 +179,12 @@ async def handle[R](
     scope: str,
     max_bytes: Callable[[Resources], int],
     work: Callable[[Resources, VerifiedKey, bytes], Awaitable[R]],
+    throttle: bool = True,
 ) -> R | JSONResponse:
     """Authenticate the raw bytes of a request for ``scope``, then run ``work``.
 
-    Anything that stops a check or a write from running is answered with 503.
+    Anything that stops a check or a write from running is answered with 503. Refused
+    credentials are counted per address; ``throttle`` turns the answer into 429 past the limit.
     """
     resources = get_resources(request.app)
     try:
@@ -162,12 +199,7 @@ async def handle[R](
         log.warning("request_rejected", reason="body too large")
         return error(413, "request body too large")
     except auth.Rejected as rejection:
-        log.warning(
-            "request_rejected",
-            reason=rejection.reason,
-            client=request.client.host if request.client else None,
-        )
-        return error(401, "unauthorized")
+        return await _refused(request, resources, rejection.reason, throttle=throttle)
     except auth.Unavailable as failure:
         log.error("request_unavailable", reason=failure.reason, exc_info=failure.__cause__)
         return error(503, "service unavailable")

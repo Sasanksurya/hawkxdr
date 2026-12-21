@@ -61,7 +61,9 @@ async def _store(
     "/events",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=IngestResponse,
-    responses=signed.responses("A dependency is unavailable or processing is behind. Retry later."),
+    responses=signed.responses(
+        "A dependency is unavailable or processing is behind. Retry later.", throttled=True
+    ),
     openapi_extra=signed.openapi_extra(EventBatch),
 )
 async def ingest_events(
