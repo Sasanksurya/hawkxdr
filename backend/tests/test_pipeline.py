@@ -229,7 +229,8 @@ async def test_nothing_is_lost_while_redis_is_down(
     server = container.get_wrapped_container()
     server.pause()
     try:
-        async with broken.running_relay():
+        # Short, so that the relay's calls to the paused Redis time out during the outage.
+        async with broken.running_relay(redis_timeout_seconds=0.5):
             await asyncio.sleep(2)
             assert [row.published_at for row in await outbox(factory, tenant)] == [None] * 5
             server.unpause()
@@ -349,7 +350,8 @@ async def test_slow_handler_times_out_and_is_retried(
     registry = counting_registry(seen, slow_once)
     async with (
         pipeline.running_relay(),
-        pipeline.running_worker(registry, worker_handler_timeout_seconds=0.3),
+        # The retry must finish within this too; the first attempt sleeps far longer.
+        pipeline.running_worker(registry, worker_handler_timeout_seconds=2.0),
     ):
         await assert_processed_once(factory, tenant, ids, pipeline)
     assert seen == Counter({ids[0]: 2})

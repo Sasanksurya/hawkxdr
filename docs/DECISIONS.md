@@ -631,3 +631,13 @@ scale and reliability (9).
 | **Dependabot: `uv`, `npm`, `docker`, `docker-compose`, `github-actions`, a week's cooldown** | `pip` | `pip` does not update `uv.lock`. The wait gives a bad release time to be found |
 | **A test ties the threat model to the scoreboard and to files and tests that exist** | Trust review | A gap cannot be dropped, and a control cannot cite what is gone |
 | **The secret scan also reads what is staged**, as one commit made in the throwaway history copy | History only; `gitleaks protect` on the working repository | `make security` is run before committing: history alone would pass a key that is about to be committed. The real repository is only read (tried with planted keys) |
+
+## Stage 8d: flaky tests
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **The wrong agent token changes the last character: `0` to `1`, anything else to `0`** | Change two characters | The secret is random hex, so writing `00` over its end left the real token 1 time in 256. Other tests already flip one character. |
+| **The test pipeline's Redis client allows 5 s, not 0.5 s** | Remove the line and use the 2 s default; load the masking model before the relay starts; reuse one client per test | The limit is timed on the test's own event loop. On an idle machine it stalled 1.19 s in the first test that starts a worker, where that model is loaded (0.75 s on its own). With three suites at once, 2 s leaves little room, and loading early covers only one kind of stall. |
+| **The Redis outage test passes 0.5 s itself** | Let it use the new default | It passes either way, but in the 2 s outage its relay timed out 3 times at 0.5 s and not once at 5 s. |
+| **The slow-handler test's limit is 2 s, not 0.3 s** | Leave it until it fails | The retry has to finish within the same limit. The first attempt sleeps 600 s, so it still times out and the assertion is unchanged. Not seen failing. |
+| **The open-batch test allows 30 s a batch, not 5 s** (approved) | Keep 5 s; no limit | The limit is how blocking shows: a write blocked by the batch cannot finish until the check returns. Shown with a lock the batch holds: it still fails at 30 s. No longer caught: live traffic that takes 5 to 30 s. |
