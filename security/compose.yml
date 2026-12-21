@@ -1,0 +1,17 @@
+# The scanners, pinned by version and digest. security/scan.sh reads the images from here, for
+# `make security` and for CI alike, and Dependabot updates them. Nothing runs this with `up`.
+name: hawkxdr-security
+
+services:
+  semgrep:
+    image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+    profiles: ["scan"]
+  trivy:
+    image: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    profiles: ["scan"]
+  syft:
+    image: anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+    profiles: ["scan"]
+  gitleaks:
+    image: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    profiles: ["scan"]

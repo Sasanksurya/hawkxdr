@@ -1,0 +1,69 @@
+# Project rules for Compose files. Trivy has no Compose checks. Tests: ../project-tests/.
+rules:
+  - id: compose-privileged
+    languages: [yaml]
+    severity: ERROR
+    message: A privileged container has the host's kernel privileges. Remove `privileged`.
+    metadata: {security-severity: High}
+    patterns:
+      - pattern-inside: |
+          services:
+            ...
+      - pattern: "privileged: true"
+
+  - id: compose-docker-socket
+    languages: [yaml]
+    severity: ERROR
+    message: Mounting the Docker socket gives the container control of the host.
+    metadata: {security-severity: Critical}
+    patterns:
+      - pattern-inside: |
+          services:
+            ...
+      - pattern-either:
+          - pattern-inside: |
+              volumes: [...]
+          - pattern-inside: |
+              source: $SOURCE
+      - pattern-regex: /(var/)?run/docker\.sock
+
+  - id: compose-host-namespace
+    languages: [yaml]
+    severity: ERROR
+    message: The container shares a host namespace (network, PID, IPC or user).
+    metadata: {security-severity: High}
+    patterns:
+      - pattern-inside: |
+          services:
+            ...
+      - pattern-either:
+          - pattern: "network_mode: host"
+          - pattern: "pid: host"
+          - pattern: "ipc: host"
+          - pattern: "userns_mode: host"
+
+  - id: compose-added-capability
+    languages: [yaml]
+    severity: ERROR
+    message: A capability is added to the container. Drop capabilities instead.
+    metadata: {security-severity: High}
+    patterns:
+      - pattern-inside: |
+          services:
+            ...
+      - pattern: |
+          cap_add: [...]
+
+  - id: compose-port-not-loopback
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      A port is published on every host address. Publish it on 127.0.0.1, as
+      "127.0.0.1:8000:8000".
+    metadata: {security-severity: High}
+    patterns:
+      - pattern-inside: |
+          ports: [...]
+      # Short syntax only: a port alone, "host:container", or an explicit 0.0.0.0. Spaces and
+      # tabs only, so that a match cannot run on into the next line.
+      - pattern-regex: (?m)^[ \t]*-[ \t]*["']?(\d+(-\d+)?|\$\{[^}]*\}|(\d+(-\d+)?|\$\{[^}]*\}):\d+(-\d+)?|0\.0\.0\.0:[^"'\s]*)(/(tcp|udp))?["']?[ \t]*(#[^\n]*)?$

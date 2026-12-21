@@ -1,0 +1,37 @@
+services:
+  bad:
+    # ruleid: compose-privileged
+    privileged: true
+    # ruleid: compose-host-namespace
+    network_mode: host
+    # ruleid: compose-host-namespace
+    pid: host
+    # ruleid: compose-added-capability
+    cap_add:
+      - SYS_ADMIN
+    volumes:
+      # ruleid: compose-docker-socket
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      # ruleid: compose-port-not-loopback
+      - "8000:8000"
+      # ruleid: compose-port-not-loopback
+      - "0.0.0.0:8001:8001"
+      # ruleid: compose-port-not-loopback
+      - "8002"
+
+  fine:
+    # ok: compose-privileged
+    privileged: false
+    # ok: compose-host-namespace
+    network_mode: bridge
+    cap_drop:
+      - ALL
+    volumes:
+      # ok: compose-docker-socket
+      - ./data:/data:ro
+    ports:
+      # ok: compose-port-not-loopback
+      - "127.0.0.1:8000:8000"
+      # ok: compose-port-not-loopback
+      - "[::1]:8001:8001"

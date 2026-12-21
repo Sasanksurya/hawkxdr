@@ -6,7 +6,8 @@ RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy ../evals ..
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
 .PHONY: up down roles migrate gate redteam redteam-cleanup bench-guard test lint typecheck fmt policy eval \
-	eval-investigator eval-investigator-cost eval-investigator-live console-check
+	eval-investigator eval-investigator-cost eval-investigator-live console-check \
+	security security-secrets security-sast security-deps
 
 up:
 	$(COMPOSE) up -d --build
@@ -52,6 +53,21 @@ console-check:
 	cd console && npm run build
 	cd console && npm audit --omit=dev --audit-level=low
 	cd console && npm audit --audit-level=high
+
+# The scanners of CI's security jobs, at the same pinned versions, over what git holds (tracked and
+# staged files, and the history). Needs Docker and Python 3.12; reports go to .security/reports.
+# See docs/SECURITY_SCANNING.md.
+security:
+	security/scan.sh all
+
+security-secrets:
+	security/scan.sh secrets
+
+security-sast:
+	security/scan.sh sast
+
+security-deps:
+	security/scan.sh deps
 
 policy:
 	$(OPA) fmt --diff --fail /policies
