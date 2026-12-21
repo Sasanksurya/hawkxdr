@@ -56,7 +56,9 @@ class Pipeline:
             "relay_poll_interval_seconds": 0.02,
             "relay_backoff_base_seconds": 0.05,
             "relay_backoff_max_seconds": 0.2,
-            "redis_timeout_seconds": 0.5,
+            # Timed on the test's own event loop, which other work can stall for over a
+            # second. A test of an outage passes its own, shorter value.
+            "redis_timeout_seconds": 5.0,
             "heartbeat_file": self.heartbeat,
             **self._bus_values(),
             **changes,

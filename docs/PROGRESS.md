@@ -681,3 +681,32 @@ management stay in the CLI.
 - `docs/ARCHITECTURE.md` still shows finished stages as planned.
 - The OPA version is written in Compose, the Makefile and `ci.yml`; Dependabot updates only the
   first.
+
+## Open after 8d
+
+Done in 8d: the flaky tests noted after 7b and 8a (and again after 8c, on its branch) are fixed,
+in tests only. The causes of the reported failures (the `00` token, a stalled event loop, slow
+live traffic) were forced before the fix, where the tests failed, and after it, where they
+passed. The slow-handler test's 0.3 s limit was raised too, though it was not seen to fail
+(`docs/DECISIONS.md`, Stage 8d).
+
+- Measured: `make lint` and `mypy --strict` clean; 1735 tests passed in one process (16 min
+  17 s), and 1735 again as three groups run at once (342, 450, 943). The six changed or affected
+  tests ran 45 times each in three sessions at once: 267 passed, and 3 did not start (below).
+- **Known open issue: a test container that cannot be reached** (found here, not fixed).
+  - *How it shows up:* a test errors during setup, before its body runs, with
+    `TimeoutError: not ready after 30 seconds` from `tests/conftest.py`, caused by
+    `ConnectionRefusedError` on the container's published port. A run of the suite can fail
+    this way at random; running it again usually passes.
+  - *What was seen:* the container was running, Redis answered `PONG` inside it and Docker
+    listed the port, but connecting from WSL was refused. So we think Docker Desktop did not
+    forward the port. 5 times in 225 starts of the Redis that
+    `test_nothing_is_lost_while_redis_is_down` starts for itself, with three sessions running
+    at once; not once in 120 starts with no tests running. None of the ports was in a range
+    Windows had reserved. Postgres and OPA test containers are published the same way, though
+    this was not seen with them.
+  - *Likely fix, not tried:* in `tests/conftest.py`, when a container cannot be reached,
+    replace it with a new one (and so a new port), up to three times.
+- `tests/test_approvals.py::test_the_api_answers_every_authentication_failure_alike` ends a
+  token with `0`, which is the token itself when it already ends in `0`. It cannot fail, as the
+  token has expired, but that case then checks nothing new.
