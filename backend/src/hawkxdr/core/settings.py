@@ -121,6 +121,14 @@ class GatewayDenialSettings(_EnvSettings):
     mcp_denial_incident_window_seconds: int = Field(default=600, ge=10, le=86_400)
 
 
+class PasswordSprayingSettings(_EnvSettings):
+    """When failed logins across accounts become an incident. Read by the correlation rule."""
+
+    # N different accounts of one application failing to log in within the window.
+    password_spraying_threshold: int = Field(default=15, ge=2, le=1000)
+    password_spraying_window_seconds: int = Field(default=300, ge=10, le=86_400)
+
+
 class InvestigatorSettings(_EnvSettings):
     """Limits of one AI investigation, the model provider and the default budgets.
 

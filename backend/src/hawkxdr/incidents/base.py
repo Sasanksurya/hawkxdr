@@ -96,6 +96,8 @@ class Rule(ABC):
     """How close items must be to count together, and how long an incident stays quiet
     before a new one may open."""
     threshold: int = 1
+    one_per_actor: bool = False
+    """Count each actor once: ``threshold`` is then a number of actors, not of items."""
 
     @abstractmethod
     def match(self, item: Item) -> Finding | None:

@@ -215,6 +215,8 @@ class Correlator:
                 countable[key] = resolved_at
 
         for key in countable:
+            if rule.one_per_actor and not await self._supersede(session, item, rule, key):
+                continue
             await self._count(session, item, rule, finding, key)
         for key, resolved_at in countable.items():
             signals = await self._signals(session, item, rule, key, resolved_at)
@@ -251,6 +253,41 @@ class Correlator:
             )
             .on_conflict_do_nothing()
         )
+
+    async def _supersede(self, session: AsyncSession, item: Item, rule: Rule, key: str) -> bool:
+        """Keep one signal per actor under ``key``, the newest, and say whether it is ``item``.
+
+        So the signals under a key are one per actor, and stay few however often one actor
+        repeats. The actor is read from the stored event a signal points at; an identifier,
+        never content. The advisory lock on the key is already held.
+        """
+        same_actor = (
+            select(Event.id)
+            .where(
+                Event.org_id == item.org_id,
+                Event.id == CorrelationSignal.item_id,
+                Event.received_at == CorrelationSignal.seen_at,
+                Event.payload["actor"]["id"].astext == item.actor_id,
+            )
+            .exists()
+        )
+        theirs = (
+            CorrelationSignal.org_id == item.org_id,
+            CorrelationSignal.app_id == item.app_id,
+            CorrelationSignal.rule_id == rule.rule_id,
+            CorrelationSignal.correlation_key == key,
+            CorrelationSignal.item_id != item.id,
+            same_actor,
+        )
+        newer = await session.scalar(
+            select(CorrelationSignal.item_id)
+            .where(*theirs, CorrelationSignal.seen_at > item.seen_at)
+            .limit(1)
+        )
+        if newer is not None:
+            return False
+        await session.execute(delete(CorrelationSignal).where(*theirs))
+        return True
 
     async def _signals(
         self,

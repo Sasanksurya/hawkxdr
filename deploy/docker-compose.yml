@@ -288,6 +288,9 @@ services:
       # Read by the correlation rule for repeated MCP gateway denials.
       MCP_DENIAL_INCIDENT_THRESHOLD: ${MCP_DENIAL_INCIDENT_THRESHOLD:-5}
       MCP_DENIAL_INCIDENT_WINDOW_SECONDS: ${MCP_DENIAL_INCIDENT_WINDOW_SECONDS:-600}
+      # Read by the correlation rule for password spraying.
+      PASSWORD_SPRAYING_THRESHOLD: ${PASSWORD_SPRAYING_THRESHOLD:-15}
+      PASSWORD_SPRAYING_WINDOW_SECONDS: ${PASSWORD_SPRAYING_WINDOW_SECONDS:-300}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     healthcheck: *heartbeat
     depends_on:
