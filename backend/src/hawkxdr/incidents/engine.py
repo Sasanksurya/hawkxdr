@@ -38,6 +38,7 @@ from hawkxdr.event_bus.topics import (
     INCIDENT_OPENED_TYPE,
     INCIDENTS_TOPIC,
 )
+from hawkxdr.incidents import event_secrets
 from hawkxdr.incidents.base import Finding, GuardMatch, Item, ItemType, Rule, Severity, highest
 from hawkxdr.incidents.rules import load_rules
 
@@ -57,8 +58,12 @@ def _text(value: object) -> str | None:
 
 
 def item_from_event(event: Event) -> Item:
-    """Read the identifiers of a stored event. Its attributes are never read."""
+    """Read the identifiers of a stored event.
+
+    Its attributes are searched for secrets and nothing else: only the matched rule IDs are kept.
+    """
     actor = event.payload.get("actor")
+    found = event_secrets.secret_rules(event.payload.get("attributes"))
     return Item(
         id=event.id,
         type=ItemType.EVENT,
@@ -69,6 +74,7 @@ def item_from_event(event: Event) -> Item:
         actor_id=_text(actor.get("id")) if isinstance(actor, dict) else None,
         session_id=_text(event.payload.get("session_id")),
         source=_text(event.payload.get("source")),
+        matches=tuple(GuardMatch(rule_id, event_secrets.TAGS) for rule_id in found),
     )
 
 

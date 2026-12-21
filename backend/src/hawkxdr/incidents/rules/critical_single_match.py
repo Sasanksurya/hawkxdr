@@ -14,7 +14,7 @@ CRITICAL_RULES = frozenset(
 
 
 class CriticalSingleMatch(Rule):
-    """A secret in checked content, whatever the organization's guard modes.
+    """A secret in checked content or in an event, whatever the organization's guard modes.
 
     Later matches by the same actor or session within an hour join the incident.
     """
@@ -24,7 +24,7 @@ class CriticalSingleMatch(Rule):
 
     def match(self, item: Item) -> Finding | None:
         """Open for the first critical guard rule among the matches."""
-        if item.type is not ItemType.GUARD_DECISION:
+        if item.type not in (ItemType.GUARD_DECISION, ItemType.EVENT):
             return None
         critical = sorted(
             (match for match in item.matches if match.rule_id in CRITICAL_RULES),
@@ -34,11 +34,12 @@ class CriticalSingleMatch(Rule):
             return None
         # One group only: the actor, else the session, else the application.
         group = keys(actor=item.actor_id, session=item.session_id)[:1] or ("app",)
+        found_in = "Secret in an event" if item.type is ItemType.EVENT else "Critical guard match"
         return Finding(
             keys=group,
             severity=Severity.CRITICAL,
             # A known rule ID, not input.
-            title=f"Critical guard match: {critical[0].rule_id}",
+            title=f"{found_in}: {critical[0].rule_id}",
             tags=tuple(sorted({tag for match in critical for tag in match.tags})),
         )
 

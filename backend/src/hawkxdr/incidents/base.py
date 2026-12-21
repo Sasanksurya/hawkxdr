@@ -1,4 +1,8 @@
-"""What a correlation rule sees and answers. A rule reads identifiers, never content."""
+"""What a correlation rule sees and answers. A rule reads identifiers, never content.
+
+For events, the engine searches the attributes for secrets first (``event_secrets``) and hands a
+rule the IDs of what matched, as it does a guard decision's.
+"""
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -69,6 +73,7 @@ class Item:
     dry_run: bool = False
     bypassed: bool = False
     matches: tuple[GuardMatch, ...] = ()
+    """Guard rules that matched: of a decision, or secret rules found in an event."""
     token_id: str | None = None
     server: str | None = None
     reason: str | None = None
