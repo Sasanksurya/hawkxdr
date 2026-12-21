@@ -1028,7 +1028,8 @@ async def test_no_secret_reaches_a_log_a_span_or_an_exception(
                 f"https://user:{AUTH_VALUE}@x.example{SECRET_PATH}"
             )
         seen.append(repr(refused.value) + str(refused.value))
-        assert await gateway.authenticate(issued.raw[:-2] + "00") is None
+        wrong = issued.raw[:-1] + ("1" if issued.raw[-1] == "0" else "0")
+        assert await gateway.authenticate(wrong) is None
         spans = [span.to_json() for span in exporter.get_finished_spans()]
     finally:
         tracing.shutdown()

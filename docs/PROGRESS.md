@@ -701,17 +701,42 @@ management stay in the CLI.
   open the same incident.
 - **The false-positive evidence is weak:** 80 ordinary requests and one small near-miss set, both
   written by the project. Neither has a large application's login or event traffic.
-- **Flaky, seen again while checking this stage:**
-  `tests/test_mcp_gateway.py::test_no_secret_reaches_a_log_a_span_or_an_exception` changes the
-  last two characters of a token to `00`, which is the token itself one time in 256. Not changed.
-- **Timing-sensitive, two seen in two runs in a row while checking this stage:**
-  `tests/test_pipeline.py::test_permanent_failure_is_dead_lettered_after_the_attempt_limit` and
-  `test_slow_handler_times_out_and_is_retried` each failed once in a single-process run when the
-  test pipeline's Redis client, which allows 0.5 s, timed out. The code under test was the same as
-  in a run where every test passed. Not changed; the 0.5 s limit is worth raising on its own.
+- **Flaky tests seen while checking this stage** (the gateway token test, and two pipeline tests
+  timing out on the 0.5 s Redis client) are fixed by Stage 8d, merged into this branch
+  afterwards. See "Open after 8d" for what is left.
 - **`make up` does not reload guard policies:** OPA does not watch its files and is not recreated,
   so after an upgrade that changes a rule, restart it (`docker compose restart opa`). Right after
   that restart the first checks can pass the 100 ms engine timeout and fail closed: one gate run
   lost a check this way, and the next run passed.
 - **The in-process red-team test runs only some scenarios**, so a change that moves one of the
   others (as the result scan moved MCP-05) shows only in `make redteam`.
+
+
+## Open after 8d
+
+Done in 8d: the flaky tests noted after 7b and 8a (and again after 8c, on its branch) are fixed,
+in tests only. The causes of the reported failures (the `00` token, a stalled event loop, slow
+live traffic) were forced before the fix, where the tests failed, and after it, where they
+passed. The slow-handler test's 0.3 s limit was raised too, though it was not seen to fail
+(`docs/DECISIONS.md`, Stage 8d).
+
+- Measured: `make lint` and `mypy --strict` clean; 1735 tests passed in one process (16 min
+  17 s), and 1735 again as three groups run at once (342, 450, 943). The six changed or affected
+  tests ran 45 times each in three sessions at once: 267 passed, and 3 did not start (below).
+- **Known open issue: a test container that cannot be reached** (found here, not fixed).
+  - *How it shows up:* a test errors during setup, before its body runs, with
+    `TimeoutError: not ready after 30 seconds` from `tests/conftest.py`, caused by
+    `ConnectionRefusedError` on the container's published port. A run of the suite can fail
+    this way at random; running it again usually passes.
+  - *What was seen:* the container was running, Redis answered `PONG` inside it and Docker
+    listed the port, but connecting from WSL was refused. So we think Docker Desktop did not
+    forward the port. 5 times in 225 starts of the Redis that
+    `test_nothing_is_lost_while_redis_is_down` starts for itself, with three sessions running
+    at once; not once in 120 starts with no tests running. None of the ports was in a range
+    Windows had reserved. Postgres and OPA test containers are published the same way, though
+    this was not seen with them.
+  - *Likely fix, not tried:* in `tests/conftest.py`, when a container cannot be reached,
+    replace it with a new one (and so a new port), up to three times.
+- `tests/test_approvals.py::test_the_api_answers_every_authentication_failure_alike` ends a
+  token with `0`, which is the token itself when it already ends in `0`. It cannot fail, as the
+  token has expired, but that case then checks nothing new.

@@ -654,3 +654,14 @@ scale and reliability (9).
 | **The strictest answer of the pieces wins, after the tenant's modes are applied to each** | Apply modes to the combined answer | A piece that could not be checked must stay the fail mode's, not alert-only's. |
 | **MCP-05's changed tool now answers harmless-looking text; its expected `ACCEPTED` is unchanged** (approved) | Keep the planted instruction and list the difference; change the expectation | The first run blocked the old answer with the new result scan, which is evidence for PI-07. MCP-05 is about a change the pin cannot see. The first run's numbers are kept in `REDTEAM.md`. |
 | **The 80 benign requests are unchanged; near misses are a second set** | Add them to the 80 | The before and after numbers stay comparable. |
+
+
+## Stage 8d: flaky tests
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **The wrong agent token changes the last character: `0` to `1`, anything else to `0`** | Change two characters | The secret is random hex, so writing `00` over its end left the real token 1 time in 256. Other tests already flip one character. |
+| **The test pipeline's Redis client allows 5 s, not 0.5 s** | Remove the line and use the 2 s default; load the masking model before the relay starts; reuse one client per test | The limit is timed on the test's own event loop. On an idle machine it stalled 1.19 s in the first test that starts a worker, where that model is loaded (0.75 s on its own). With three suites at once, 2 s leaves little room, and loading early covers only one kind of stall. |
+| **The Redis outage test passes 0.5 s itself** | Let it use the new default | It passes either way, but in the 2 s outage its relay timed out 3 times at 0.5 s and not once at 5 s. |
+| **The slow-handler test's limit is 2 s, not 0.3 s** | Leave it until it fails | The retry has to finish within the same limit. The first attempt sleeps 600 s, so it still times out and the assertion is unchanged. Not seen failing. |
+| **The open-batch test allows 30 s a batch, not 5 s** (approved) | Keep 5 s; no limit | The limit is how blocking shows: a write blocked by the batch cannot finish until the check returns. Shown with a lock the batch holds: it still fails at 30 s. No longer caught: live traffic that takes 5 to 30 s. |

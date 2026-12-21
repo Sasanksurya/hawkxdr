@@ -1017,7 +1017,9 @@ async def test_ingest_the_guard_and_approvals_go_on_while_a_batch_is_open(
 
         async def live(table: str, batch: AsyncSession) -> None:
             assert batch.in_transaction()
-            async with asyncio.timeout(5):
+            # How blocking shows, not a latency budget: a write blocked by the open batch
+            # cannot finish until this function returns, so it runs into any bound.
+            async with asyncio.timeout(30):
                 status, _body = await send(client, signer_for(tenant), encode(event()))
                 assert status == 202, table
                 status, _result = await guard_check(client, guarded)
