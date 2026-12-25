@@ -3,7 +3,8 @@
 Creates two tenants, attacks and uses the API as a client would, reads the database
 as the runtime role and looks the trace up in Jaeger. Prints a PASS/FAIL table and
 exits non-zero if anything fails. API keys and signing secrets stay in memory and
-are never printed.
+are never printed. The checks of the optional `observability` profile are skipped
+when it is not running.
 
 ``HAWKXDR_URL`` and ``JAEGER_URL`` override the local addresses.
 """
@@ -14,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -40,6 +42,7 @@ from starlette.routing import Route
 
 from hawkxdr.approvals import records
 from hawkxdr.audit import hashing
+from hawkxdr.core import metric_catalogue
 from hawkxdr_sdk import Event, HawkXDRClient, Signer
 
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("docker-compose.yml"))]
@@ -52,6 +55,9 @@ CONSOLE_CSP = (
 )
 FAKE_EMAIL = "gate.victim@example.com"
 JAEGER_URL = os.environ.get("JAEGER_URL", "http://127.0.0.1:16686")
+PROMETHEUS_URL = "http://127.0.0.1:9090"
+GRAFANA_URL = "http://127.0.0.1:3000"
+DASHBOARD = Path(__file__).with_name("observability") / "grafana" / "dashboards" / "overview.json"
 PATH = "/v1/events"
 GUARD_PATH = "/v1/guard/check"
 WORKERS = 2
@@ -237,6 +243,10 @@ asyncio.run(main())
 
 class Failed(Exception):
     """A check did not hold. The message must never contain a credential."""
+
+
+class Skipped(Exception):
+    """A check of something optional that is not running."""
 
 
 def require(condition: object, message: str) -> None:
@@ -437,6 +447,93 @@ async def redteam(command: str) -> str:
     last = " | ".join(err.decode(errors="replace").strip().splitlines()[-3:])
     require(process.returncode == 0, f"hawkxdr-sim {command} failed: {last[-300:]}")
     return out.decode()
+
+
+async def require_observability() -> None:
+    """Skip unless the profile is up. One service of the two counts as up, and then fails."""
+    running = await compose("--profile", "observability", "ps", "--status", "running", "--services")
+    if not {"prometheus", "grafana"} & set(running.split()):
+        raise Skipped("observability profile not running")
+
+
+async def observability_endpoints() -> None:
+    """Check that both answer on loopback and that Grafana wants a login."""
+    await require_observability()
+    for service, port in (("prometheus", "9090"), ("grafana", "3000")):
+        bound = await compose("--profile", "observability", "port", service, port)
+        require(
+            bound.strip() == f"127.0.0.1:{port}", f"{service} is not published on loopback only"
+        )
+    async with httpx.AsyncClient(timeout=10) as client:
+        ready = await client.get(f"{PROMETHEUS_URL}/-/ready")
+        require(ready.status_code == 200, f"Prometheus is not ready: {ready.status_code}")
+        health = await client.get(f"{GRAFANA_URL}/api/health")
+        require(health.status_code == 200, f"Grafana is not healthy: {health.status_code}")
+        for path in ("/api/search", "/api/datasources", "/api/dashboards/uid/hawkxdr-overview"):
+            anonymous = await client.get(f"{GRAFANA_URL}{path}")
+            require(anonymous.status_code == 401, f"anonymous {path}: {anonymous.status_code}")
+
+
+def uncatalogued(series: dict[str, str]) -> str:
+    """Return what is wrong with one Prometheus series of the platform, or nothing."""
+    names = {}
+    for metric in metric_catalogue.CATALOGUE.values():
+        name = metric.name.replace(".", "_")
+        name += "_seconds" if metric.unit == "s" else ""
+        if metric.kind is metric_catalogue.Kind.COUNTER:
+            names[f"{name}_total"] = metric
+        elif metric.kind is metric_catalogue.Kind.HISTOGRAM:
+            names |= {f"{name}_{part}": metric for part in ("bucket", "count", "sum")}
+        else:
+            names[name] = metric
+    labels = dict(series)
+    name = labels.pop("__name__")
+    if name not in names:
+        return f"unknown metric {name}"
+    if labels.pop("job", "") not in metric_catalogue.SERVICES:
+        return f"{name}: unknown job"
+    if re.fullmatch(r"[0-9a-f]{32}", labels.pop("instance", "")) is None:
+        return f"{name}: instance is not a random process ID"
+    if name.endswith("_bucket"):
+        labels.pop("le", None)
+    # The values are not echoed: a wrong one is what must not be printed.
+    return "" if names[name].allows(labels) else f"{name}: a label or value is not catalogued"
+
+
+async def observability_series() -> None:
+    """Check that what Prometheus holds is catalogued and that the dashboard's queries run."""
+    await require_observability()
+    wanted = {
+        "hawkxdr_process_up",
+        "hawkxdr_intake_requests_total",
+        "hawkxdr_guard_decisions_total",
+        "hawkxdr_consumer_messages_total",
+        "hawkxdr_mcp_gateway_calls_total",
+        "hawkxdr_outbox_unpublished",
+        "hawkxdr_bus_backlog",
+    }
+    async with httpx.AsyncClient(base_url=PROMETHEUS_URL, timeout=10) as client:
+
+        async def series() -> list[dict[str, str]]:
+            since = time.time() - 3600
+            found = await client.get(
+                "/api/v1/series",
+                params={"match[]": '{__name__=~"hawkxdr_.*"}', "start": str(since)},
+            )
+            return list(found.raise_for_status().json()["data"])
+
+        async def arrived() -> bool:
+            return wanted <= {item["__name__"] for item in await series()}
+
+        await eventually(arrived, "the platform's metrics to reach Prometheus")
+        problems = sorted({problem for item in await series() if (problem := uncatalogued(item))})
+        require(not problems, "; ".join(problems[:3]))
+        dashboard = json.loads(DASHBOARD.read_text())
+        for panel in dashboard["panels"]:
+            for target in panel.get("targets", []):
+                query = target["expr"].replace("$__rate_interval", "1m")
+                answer = await client.get("/api/v1/query", params={"query": query})
+                require(answer.status_code == 200, f"panel {panel['title']!r}: query failed")
 
 
 async def redteam_smoke() -> None:
@@ -2507,13 +2604,19 @@ async def main() -> int:
             "retention: only the retention service has RETENTION_DATABASE_URL",
             gate.retention_secrets_stay_with_the_retention_service,
         ),
+        ("observability: loopback only; Grafana refuses anonymous", observability_endpoints),
+        ("observability: series arrive, catalogued names and labels only", observability_series),
         ("red team smoke: a few attacks are refused as the catalog says", redteam_smoke),
         ("red team canary: a switched-off guard is a MISS, nothing recreated", redteam_canary),
     ]
     results: list[tuple[str, str]] = []
+    skipped: dict[str, str] = {}
     for name, check in checks:
         try:
             await check()
+        except Skipped as reason:
+            skipped[name] = str(reason)
+            results.append((name, ""))
         except Exception as error:
             # Other exceptions are reported by type only, so nothing sensitive leaks.
             detail = str(error) if isinstance(error, Failed) else type(error).__name__
@@ -2544,9 +2647,11 @@ async def main() -> int:
     width = max(len(name) for name, _ in results)
     print(f"\n{'CHECK':<{width}}  RESULT")
     for name, detail in results:
-        print(f"{name:<{width}}  {f'FAIL  {detail}' if detail else 'PASS'}")
+        passed = f"SKIP  {skipped[name]}" if name in skipped else "PASS"
+        print(f"{name:<{width}}  {f'FAIL  {detail}' if detail else passed}")
     failures = sum(bool(detail) for _, detail in results)
-    print(f"\n{len(results) - failures} passed, {failures} failed")
+    print(f"\n{len(results) - failures - len(skipped)} passed, {failures} failed", end="")
+    print(f", {len(skipped)} skipped" if skipped else "")
     return 1 if failures else 0
 
 

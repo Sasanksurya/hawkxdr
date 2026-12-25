@@ -81,6 +81,9 @@
     rule, secrets in events, two argument rules, guard on MCP tool results (migration `0019`),
     a near-miss benign set, and a second scoreboard run (`docs/REDTEAM.md`)
 - [ ] 9 Scale + reliability
+  - [x] 9a metrics: optional Prometheus and Grafana profile, one dashboard from files, a
+    catalogue of allowed names and values, two more gate checks, `docs/OBSERVABILITY.md`
+  - [ ] 9b load tests
 - [ ] 10 Packaging + release
 
 Post-release: integrations, README, hosted deploy, demo, interview prep
@@ -91,6 +94,7 @@ Post-release: integrations, README, hosted deploy, demo, interview prep
 - One Redis holds nonces and the bus, without replication. `appendfsync always` costs
   throughput; revisit with load tests (9).
 - No metrics or alert on backlog or dead-letter count (9); there are no OpenTelemetry metrics.
+  **Metrics done in 9a; alerts are not built.**
 - `event_processing` is never pruned (9, with event retention). **Done in 6d.**
 - Intake has no rate limit; unauthenticated requests with a well-formed key reach Postgres.
 - Master-key rotation: the version is stored, but the server holds one key at a time.
@@ -740,3 +744,29 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
 - `tests/test_approvals.py::test_the_api_answers_every_authentication_failure_alike` ends a
   token with `0`, which is the token itself when it already ends in `0`. It cannot fail, as the
   token has expired, but that case then checks nothing new.
+
+## Open after 9a
+
+- **No alerts.** Ideas are listed in `docs/OBSERVABILITY.md`.
+- **No load tests and no speed claims.** That is 9b. The gateway records call durations, and no
+  panel shows them yet.
+- **Prometheus has no login.** It is optional and on loopback only, but any container on the
+  Compose network can read it and write false numbers to it.
+- **No "service down" signal.** A stopped process drops out of "Processes reporting". If the
+  relay stops, the backlog panels say "No data".
+- **The third-party images are not vulnerability scanned**, Prometheus and Grafana included, as
+  Postgres, Redis, OPA and Jaeger were not before. Trivy scans only the two images built here.
+- **Grafana 13.4.1 was pinned three days after its release**, inside the 7 days Dependabot waits,
+  because it fixes security advisories.
+- A scheduled `audit-verify` and its alert, noted for stage 9 above, are still not built.
+- **The gate check "guard: normal input allowed" fails at times, and the cause is not settled.**
+  The guard blocks because OPA misses its 100 ms limit (`engine_error`, fail closed).
+  - *Measured:* it failed in 2 of the 4 gate runs that reached the guard checks while building
+    9a, one with the profile up and one with it down. In 22 earlier gate runs still in the local
+    database it did not fail, though the first warm-up check often missed the limit.
+  - *Not reproduced outside the gate:* no misses in 1200 checks under steady load, or in 320
+    checks right after recreating `api` (and, for half, OPA), with metric sending on and off.
+  - *Not known:* whether sending metrics adds to it. A repeat of the gate's first part with
+    sending on and off stopped after one run (a Compose command timed out).
+  - *Likely weakness, not changed:* the gate warms the guard with 3 checks, and the API has
+    4 worker processes, so the real check can be the first one a worker serves.

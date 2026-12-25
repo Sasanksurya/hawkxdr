@@ -1,0 +1,11 @@
+# Prometheus for the optional `observability` profile (docs/OBSERVABILITY.md). It scrapes
+# nothing: the services push to its OTLP receiver, which --web.enable-otlp-receiver turns on.
+otlp:
+  # service.name becomes `job` and service.instance.id `instance`; nothing else is promoted.
+  promote_resource_attributes: []
+  translation_strategy: UnderscoreEscapingWithSuffixes
+
+storage:
+  tsdb:
+    # Processes push on their own clocks, so samples can arrive slightly out of order.
+    out_of_order_time_window: 5m

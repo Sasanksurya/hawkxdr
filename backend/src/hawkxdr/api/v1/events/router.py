@@ -13,6 +13,8 @@ from hawkxdr.api.resources import Resources
 from hawkxdr.api.schemas import ValidationIssue
 from hawkxdr.api.v1.events import ingest
 from hawkxdr.api.v1.events.schemas import EventBatch, IngestResponse
+from hawkxdr.core import metrics
+from hawkxdr.core.metric_catalogue import INTAKE_EVENTS
 from hawkxdr.tenants.service import VerifiedKey
 
 REQUIRED_SCOPE = "events:write"
@@ -44,9 +46,7 @@ async def _store(
     if await resources.backlog_gate.overloaded() or await resources.outbox_gate.overloaded():
         span.set_attribute("hawkxdr.outcome", "backpressure")
         log.warning("intake_backpressure", org_id=str(identity.org_id))
-        response = signed.error(503, "service busy")
-        response.headers["Retry-After"] = str(resources.settings.backpressure_retry_after_seconds)
-        return response
+        return signed.busy(resources.settings.backpressure_retry_after_seconds)
     batch = _parse(body, resources)
     if isinstance(batch, JSONResponse):
         return batch
@@ -54,6 +54,8 @@ async def _store(
         resources.sessions, identity.org_id, identity.app_id, batch.events
     )
     span.set_attributes({"hawkxdr.outcome": "accepted", "hawkxdr.count": len(results)})
+    for result in results:
+        metrics.add(INTAKE_EVENTS, outcome=result.status)
     return IngestResponse(results=results)
 
 
@@ -78,6 +80,7 @@ async def ingest_events(
     return await signed.handle(
         request,
         credentials,
+        surface="events",
         scope=REQUIRED_SCOPE,
         max_bytes=lambda resources: resources.settings.intake_max_body_bytes,
         work=_store,

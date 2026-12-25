@@ -19,10 +19,11 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.backoff import backoff_delay
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import OutboxMessage
+from hawkxdr.core.metric_catalogue import RELAY_MESSAGES
 from hawkxdr.core.process import heartbeat, pause
 from hawkxdr.core.settings import RelaySettings
 from hawkxdr.event_bus.base import BusUnavailableError, EventBus
@@ -136,6 +137,7 @@ class Relay:
                 log.error("outbox_row_rejected", outbox_id=str(row.id), error=type(error).__name__)
                 body = json.dumps({"outbox_id": str(row.id), "org_id": str(row.org_id)})
                 await self._bus.reject(body.encode(), "invalid outbox row")
+                metrics.add(RELAY_MESSAGES, outcome="rejected")
                 span.set_attribute("hawkxdr.outcome", "rejected")
                 span.end()
                 continue
@@ -153,6 +155,7 @@ class Relay:
             await self._bus.publish(envelopes)
             outcome = "published"
         finally:
+            metrics.add(RELAY_MESSAGES, len(envelopes), outcome=outcome)
             for span in spans:
                 span.set_attribute("hawkxdr.outcome", outcome)
                 span.end()

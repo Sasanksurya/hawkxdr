@@ -665,3 +665,22 @@ scale and reliability (9).
 | **The Redis outage test passes 0.5 s itself** | Let it use the new default | It passes either way, but in the 2 s outage its relay timed out 3 times at 0.5 s and not once at 5 s. |
 | **The slow-handler test's limit is 2 s, not 0.3 s** | Leave it until it fails | The retry has to finish within the same limit. The first attempt sleeps 600 s, so it still times out and the assertion is unchanged. Not seen failing. |
 | **The open-batch test allows 30 s a batch, not 5 s** (approved) | Keep 5 s; no limit | The limit is how blocking shows: a write blocked by the batch cannot finish until the check returns. Shown with a lock the batch holds: it still fails at 30 s. No longer caught: live traffic that takes 5 to 30 s. |
+
+
+## Stage 9a: metrics
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **Each process pushes OTLP straight to Prometheus** | An OpenTelemetry Collector in between; Prometheus scraping each process | The code already speaks OTLP, and Prometheus receives it, so no third container. Scraping does not fit: the API runs 4 uvicorn processes behind one port. Cost: the receiver has no login, and a process that stops is not noticed as a failed scrape. |
+| **An optional Compose profile with memory caps (256 MB and 384 MB, no swap)** | Start it with `make up`; run it outside Compose | This machine has about 5.8 GB, and a red-team stack has run out of memory before. |
+| **One catalogue lists every name, label and value; an unlisted value becomes `other`, and the exporter drops the rest** | Review each call site; filter in Prometheus | Two earlier counters carried organization, server, tool and destination identifiers. A check in one place stops that before anything leaves the process. |
+| **The exported resource is only the service name and a random process ID** | Let the OpenTelemetry environment variables add to it | `OTEL_RESOURCE_ATTRIBUTES` can hold anything, and Prometheus stores it. `instance` is needed to add up the counters of several processes. |
+| **The gateway and alert counters lost their organization, server, tool and destination attributes** | Keep them for Jaeger-style drill-down | A metric label is not tenant-isolated. Logs and spans keep these. One assertion in `test_alerts_pipeline.py` changed with it. |
+| **The relay reports the outbox, every consumer group's backlog and dead letters** | Each consumer reports its own | The numbers of a stopped consumer are the ones that matter. A gauge not refreshed for 20 s is not reported, so a stopped relay shows "No data", not an old number. |
+| **Sending is on by default in Compose; an absent Prometheus is logged once** | Off until the operator sets a variable | `make observability-up` then works without recreating the platform. `OTEL_METRICS_EXPORTER=none` turns it off. |
+| **Prometheus writes zeros at each series's start time (`created-timestamp-zero-ingestion`)** | Zero every series at process start; accept the gap | Without it `increase()` misses the first event of a new series (measured: 0 instead of 1). Zeroing every combination would make thousands of series. Prometheus calls the feature experimental. |
+| **Grafana refuses to start with an empty or `admin` password** | `${VAR:?}` in Compose | Compose reads the whole file, so a required variable would break `make up`. Grafana's own default is `admin`/`admin`. |
+| **Grafana's other bundled data sources are disabled, and its database is in memory** | A higher memory cap | Each data source starts its own process; with them it reached its 384 MB cap and did not answer. Nothing made in the browser needs keeping. |
+| **Prometheus 3.17.0 and Grafana 13.4.1, pinned by version** | Grafana 13.4.0, older than 7 days | 13.4.1 fixes security advisories. Dependabot covers the Compose file. |
+| **No latency panel, although the gateway records call durations** | Show the histogram now | Nothing here has been load tested, and a panel reads as a claim. Stage 9b. |
+| **The gate skips the two metrics checks when neither service runs** | Start the profile from the gate; fail when down | The profile is optional. With only one of the two running, the checks fail. |

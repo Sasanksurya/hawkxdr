@@ -76,6 +76,7 @@ async def issue_token(
     return await signed.handle(
         request,
         credentials,
+        surface="agent_tokens",
         scope=REQUIRED_SCOPE,
         max_bytes=lambda resources: MAX_BODY_BYTES,
         work=_issue,

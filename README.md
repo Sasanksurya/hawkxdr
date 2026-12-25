@@ -240,6 +240,13 @@ Compose sends them to Jaeger; `OTEL_SDK_DISABLED=true` turns tracing off, and
 event. The API returns its ID in `X-HawkXDR-Trace-Id`, and JSON logs carry `trace_id` and
 `span_id`. Spans hold identifiers and outcomes, never event data, SQL or credentials.
 
+## Metrics
+
+`make observability-up` starts an optional Prometheus and Grafana with one dashboard, on
+127.0.0.1; `make up` does not start them. Set `GRAFANA_ADMIN_PASSWORD` in `deploy/.env` first.
+Metrics carry counts under words from a fixed list, with no tenant data. They do not measure
+speed or capacity. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
+
 ## Gate check
 
 ```bash
@@ -252,7 +259,8 @@ any failure: two healthy workers; a signed event accepted, stored and processed 
 connected trace in Jaeger; tampered, replayed and expired requests refused with 401; one
 tenant unable to read another's rows; a repeated `event_id` stored once; and the guard
 allowing, blocking, failing closed and applying one tenant's dry run; and five failed logins
-making one incident with masked evidence. Each run leaves
+making one incident with masked evidence. Two checks of the metrics profile are skipped unless
+it is running. Each run leaves
 two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace sampling.
 
 ## Develop

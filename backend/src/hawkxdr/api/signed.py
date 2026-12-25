@@ -19,7 +19,9 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from hawkxdr.api import auth, ratelimit
 from hawkxdr.api.resources import Resources, get_resources
 from hawkxdr.api.schemas import ErrorResponse, ValidationErrorResponse, ValidationIssue
+from hawkxdr.core import metrics
 from hawkxdr.core.crypto import DecryptionError
+from hawkxdr.core.metric_catalogue import AUTH_FAILURES, INTAKE_REQUESTS
 from hawkxdr.event_bus import BusUnavailableError
 from hawkxdr.tenants.service import VerifiedKey
 
@@ -101,6 +103,28 @@ class _TooLarge(Exception):
     pass
 
 
+class Busy(JSONResponse):
+    """A 503 for backpressure, which metrics count apart from an outage."""
+
+
+_OUTCOMES = {
+    401: "unauthorized",
+    413: "too_large",
+    422: "invalid",
+    429: "throttled",
+    500: "error",
+    503: "unavailable",
+}
+
+
+def _outcome(response: object) -> str:
+    if isinstance(response, Busy):
+        return "backpressure"
+    if not isinstance(response, JSONResponse):
+        return "accepted"
+    return _OUTCOMES.get(response.status_code, "refused")
+
+
 async def _read_body(request: Request, limit: int) -> bytes:
     """Read at most ``limit`` bytes, whatever ``Content-Length`` claims."""
     body = bytearray()
@@ -115,6 +139,15 @@ def error(code: int, detail: str) -> JSONResponse:
     """Return a refusal."""
     headers = {"WWW-Authenticate": "Bearer"} if code == status.HTTP_401_UNAUTHORIZED else None
     return JSONResponse({"detail": detail}, status_code=code, headers=headers)
+
+
+def busy(retry_after_seconds: int) -> Busy:
+    """Return the refusal for a request turned away by backpressure."""
+    return Busy(
+        {"detail": "service busy"},
+        status_code=503,
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
 
 
 def invalid(issues: list[ValidationIssue]) -> JSONResponse:
@@ -163,6 +196,11 @@ async def _refused(
     )
     if failed.crossed:
         log.warning("auth_failures_throttled", surface="api", client=client, limit=limit)
+    metrics.add(
+        AUTH_FAILURES,
+        surface="api",
+        outcome="throttled" if failed.throttled and throttle else "refused",
+    )
     if not failed.throttled:
         log.warning("request_rejected", reason=reason, client=client)
     elif throttle:
@@ -176,10 +214,37 @@ async def handle[R](
     request: Request,
     credentials: HTTPAuthorizationCredentials | None,
     *,
+    surface: str,
     scope: str,
     max_bytes: Callable[[Resources], int],
     work: Callable[[Resources, VerifiedKey, bytes], Awaitable[R]],
     throttle: bool = True,
+) -> R | JSONResponse:
+    """Run the request and count it under ``surface`` by how it ended."""
+    outcome = "error"
+    try:
+        response = await _handle(
+            request,
+            credentials,
+            scope=scope,
+            max_bytes=max_bytes,
+            work=work,
+            throttle=throttle,
+        )
+        outcome = _outcome(response)
+        return response
+    finally:
+        metrics.add(INTAKE_REQUESTS, surface=surface, outcome=outcome)
+
+
+async def _handle[R](
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None,
+    *,
+    scope: str,
+    max_bytes: Callable[[Resources], int],
+    work: Callable[[Resources, VerifiedKey, bytes], Awaitable[R]],
+    throttle: bool,
 ) -> R | JSONResponse:
     """Authenticate the raw bytes of a request for ``scope``, then run ``work``.
 

@@ -5,9 +5,10 @@ import asyncio
 import structlog
 
 from hawkxdr.alerts.pseudonyms import Pseudonymizer
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
+from hawkxdr.core.metric_catalogue import CONSUMER_MESSAGES, INVESTIGATOR_SKIPPED
 from hawkxdr.core.process import stop_on_signals
 from hawkxdr.core.settings import InvestigatorWorkerSettings
 from hawkxdr.event_bus import create_bus
@@ -37,7 +38,7 @@ async def serve(settings: InvestigatorWorkerSettings) -> None:
     processor = InvestigatorProcessor(
         settings, sessions, provider, Pseudonymizer(settings.master_key)
     )
-    worker = Worker(settings, bus, sessions, HandlerRegistry(), processor)
+    worker = Worker(settings, bus, sessions, HandlerRegistry(), processor, kind="investigator")
     log.info(
         "investigator_started",
         consumer=worker.name,
@@ -58,6 +59,8 @@ def main() -> None:
     settings = InvestigatorWorkerSettings()
     configure_logging(settings.log_level)
     tracing.configure("hawkxdr-investigator")
+    metrics.zero(CONSUMER_MESSAGES, consumer="investigator")
+    metrics.zero(INVESTIGATOR_SKIPPED)
     try:
         asyncio.run(serve(settings))
     except ConfigurationError as error:

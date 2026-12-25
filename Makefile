@@ -5,15 +5,25 @@ RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy ../evals ..
 # The OPA that Compose runs, so nothing needs installing.
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
-.PHONY: up down roles migrate gate redteam redteam-cleanup bench-guard test lint typecheck fmt policy eval \
+.PHONY: up down observability-up observability-down roles migrate gate redteam redteam-cleanup bench-guard test lint typecheck fmt policy eval \
 	eval-investigator eval-investigator-cost eval-investigator-live console-check \
 	security security-secrets security-sast security-deps
 
 up:
 	$(COMPOSE) up -d --build
 
+# The profile is named so that `down` also removes Prometheus and Grafana if they run.
 down:
-	$(COMPOSE) down
+	$(COMPOSE) --profile observability down
+
+# Prometheus and Grafana only (docs/OBSERVABILITY.md). `make up` first; it never starts them.
+observability-up:
+	$(COMPOSE) --profile observability up -d --wait prometheus grafana || \
+		{ $(COMPOSE) --profile observability logs --tail=20 grafana; exit 1; }
+
+# Removes the two containers. The collected metrics stay in their volume.
+observability-down:
+	$(COMPOSE) --profile observability rm --stop --force --volumes grafana prometheus
 
 # Creates any missing database role on an existing Postgres volume.
 roles:

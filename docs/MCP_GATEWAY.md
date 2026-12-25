@@ -234,14 +234,15 @@ tool. Lower the TTL to shrink it (each expiry costs one extra upstream read per 
 ## Privacy
 
 Tool arguments and results are checked by the guard and passed through; they are never logged,
-stored or put on a span (the guard stores SHA-256 and length only). Logs,
-spans and counters carry organization, application, server, tool, token ID, decision code,
-sizes, the argument and guard decision, and latency. The token, the upstream URL and the auth header never appear in a log, a
+stored or put on a span (the guard stores SHA-256 and length only). Logs and
+spans carry organization, application, server, tool, token ID, decision code,
+sizes, the argument and guard decision, and latency. Metrics carry only the decision code and
+the argument and guard decision: no organization, server or tool. The token, the upstream URL and the auth header never appear in a log, a
 span, an exception or a listing. Upstream responses are untrusted data: size-capped (default
 1 MiB), timed out, and never followed through a redirect.
 
-Counters (`hawkxdr.mcp_gateway.calls`, `hawkxdr.mcp_gateway.call_duration`) are exported only
-with `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, as for alerts.
+The metrics (`hawkxdr.mcp_gateway.calls`, `hawkxdr.mcp_gateway.call_duration`) are exported
+with `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, as for every metric (`OBSERVABILITY.md`).
 
 ## Settings
 

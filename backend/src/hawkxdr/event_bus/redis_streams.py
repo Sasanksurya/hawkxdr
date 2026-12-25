@@ -309,6 +309,11 @@ class RedisStreamBus:
         # No group yet, or Redis cannot tell the lag: assume nothing is consumed.
         return int(await self._redis.xlen(stream))
 
+    async def dead_letter_count(self) -> int:
+        """Read the length of the dead-letter stream."""
+        with _translated():
+            return int(await self._redis.xlen(self._dead))
+
     async def list_dead_letters(self, limit: int) -> list[DeadLetter]:
         """Read the dead-letter stream from the oldest entry."""
         with _translated():

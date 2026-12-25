@@ -85,6 +85,10 @@ class EventBus(Protocol):
         """Messages not yet done: undelivered, pending or waiting to retry."""
         ...
 
+    async def dead_letter_count(self) -> int:
+        """Messages set aside and not yet replayed or purged, over every consumer group."""
+        ...
+
     async def list_dead_letters(self, limit: int) -> list[DeadLetter]:
         """Return the oldest dead letters."""
         ...

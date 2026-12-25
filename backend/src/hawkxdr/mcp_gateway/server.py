@@ -26,10 +26,11 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from hawkxdr.api.ratelimit import RateLimiter, failed_authentication
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
+from hawkxdr.core.metric_catalogue import AUTH_FAILURES
 from hawkxdr.core.settings import McpGatewaySettings
 from hawkxdr.guard.opa import OpaPolicyEngine
 from hawkxdr.guard.service import Guard
@@ -87,6 +88,11 @@ class _Authenticated:
             log.warning(
                 "auth_failures_throttled", surface="gateway", client=client, limit=self._limit
             )
+        metrics.add(
+            AUTH_FAILURES,
+            surface="gateway",
+            outcome="throttled" if failed.throttled else "refused",
+        )
         if failed.throttled:
             return _throttled(failed.retry_after)
         log.warning("mcp_gateway_rejected", client=client)
@@ -157,6 +163,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
     config = settings or McpGatewaySettings()
     configure_logging(config.log_level)
     tracing.configure("hawkxdr-mcp-gateway")
+    metrics.zero(AUTH_FAILURES, surface="gateway")
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
@@ -173,6 +180,7 @@ def create_app(settings: McpGatewaySettings | None = None) -> Starlette:
                 tenant_settings,
                 sessions,
                 config.guard_max_content_bytes,
+                surface="mcp_gateway",
             )
             for timeout in (config.opa_timeout_seconds, config.mcp_scan_timeout_seconds)
         )
