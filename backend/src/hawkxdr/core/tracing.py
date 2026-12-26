@@ -6,20 +6,21 @@ which can quote tenant data or secrets, never leave the process.
 
 Trace context travels with an event as a W3C ``traceparent``. Context sent by a
 client is ignored: it is unauthenticated input.
+
+:func:`configure` also turns metrics on (:mod:`hawkxdr.core.metrics`), which has an endpoint
+of its own.
 """
 
-import os
 from collections.abc import Mapping, Sequence
 
 from fastapi import FastAPI
 from opentelemetry import propagate, trace
 from opentelemetry.context import Context
-from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.instrumentation.sqlalchemy.engine import EngineTracer
-from opentelemetry.metrics import Counter, Histogram, NoOpMeter
+from opentelemetry.metrics import NoOpMeter
 from opentelemetry.propagators.textmap import (
     CarrierT,
     Getter,
@@ -28,8 +29,7 @@ from opentelemetry.propagators.textmap import (
     default_getter,
     default_setter,
 )
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.export import MetricReader
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -43,6 +43,7 @@ from opentelemetry.util.types import AttributeValue
 from redis.asyncio import Redis
 from sqlalchemy.engine import Engine
 
+from hawkxdr.core import metrics
 from hawkxdr.core.settings import TracingSettings
 
 ALLOWED_ATTRIBUTES = frozenset(
@@ -115,7 +116,6 @@ class _IgnoreIncoming(TextMapPropagator):
 
 
 _provider: TracerProvider | None = None
-_meter_provider: MeterProvider | None = None
 
 
 def _redact(span: ReadableSpan) -> ReadableSpan:
@@ -157,22 +157,19 @@ def configure(
     exporter: SpanExporter | None = None,
     metric_reader: MetricReader | None = None,
 ) -> None:
-    """Turn tracing on for this process, once, if the environment asks for it.
+    """Turn tracing and metrics on for this process, once, if the environment asks for them.
 
-    ``OTEL_EXPORTER_OTLP_ENDPOINT`` (or the traces-specific one) turns it on and
-    ``OTEL_SDK_DISABLED=true`` off. The SDK reads the sampler, batching and
-    exporter variables itself. Passing ``exporter`` turns it on for tests.
-
-    Metrics are exported only if ``OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`` is set (or a
-    ``metric_reader`` is passed, for tests); otherwise counters do nothing.
+    ``OTEL_EXPORTER_OTLP_ENDPOINT`` (or the traces-specific one) turns tracing on, and
+    ``OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`` metrics; ``OTEL_SDK_DISABLED=true`` turns both off.
+    The SDK reads the sampler, batching and exporter variables itself. Passing ``exporter`` or
+    ``metric_reader`` turns one on for tests.
     """
-    global _provider, _meter_provider
+    global _provider
     # Never read trace context from incoming requests.
     propagate.set_global_textmap(_IgnoreIncoming())
-    if _provider is not None:
-        return
     settings = TracingSettings()
-    if exporter is None and not settings.enabled:
+    metrics.start(service_name, reader=metric_reader, endpoint=settings.metrics_enabled)
+    if _provider is not None or (exporter is None and not settings.enabled):
         return
     attributes = {} if settings.otel_service_name else {SERVICE_NAME: service_name}
     provider = TracerProvider(resource=Resource.create(attributes))
@@ -181,48 +178,22 @@ def configure(
     else:
         provider.add_span_processor(SimpleSpanProcessor(_RedactingExporter(exporter)))
     _provider = provider
-    reader = metric_reader
-    if reader is None and os.environ.get("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"):
-        reader = PeriodicExportingMetricReader(OTLPMetricExporter())
-    if reader is not None:
-        _meter_provider = MeterProvider(
-            resource=Resource.create(attributes), metric_readers=[reader]
-        )
 
 
 def shutdown() -> None:
-    """Export what is buffered and turn tracing off. Safe to call when it is off."""
-    global _provider, _meter_provider
+    """Export what is buffered and turn telemetry off. Safe to call when it is off."""
+    global _provider
     if _provider is not None:
         _provider.shutdown()
         _provider = None
-    if _meter_provider is not None:
-        _meter_provider.shutdown()
-        _meter_provider = None
+    metrics.shutdown()
 
 
 def flush() -> None:
     """Export what is buffered, before the process exits."""
     if _provider is not None:
         _provider.force_flush(5_000)
-    if _meter_provider is not None:
-        _meter_provider.force_flush(5_000)
-
-
-def counter(name: str, description: str) -> Counter:
-    """Return a counter. It does nothing while metrics are off."""
-    if _meter_provider is None:
-        return NoOpMeter(_SCOPE).create_counter(name, description=description)
-    return _meter_provider.get_meter(_SCOPE).create_counter(name, description=description)
-
-
-def histogram(name: str, description: str, unit: str = "") -> Histogram:
-    """Return a histogram. It does nothing while metrics are off."""
-    if _meter_provider is None:
-        return NoOpMeter(_SCOPE).create_histogram(name, unit=unit, description=description)
-    return _meter_provider.get_meter(_SCOPE).create_histogram(
-        name, unit=unit, description=description
-    )
+    metrics.flush()
 
 
 def tracer() -> trace.Tracer:

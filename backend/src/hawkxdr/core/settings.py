@@ -29,11 +29,13 @@ class LoggingSettings(_EnvSettings):
 
 
 class TracingSettings(_EnvSettings):
-    """Whether to export traces. The OpenTelemetry SDK reads the other ``OTEL_*`` names."""
+    """Whether to export traces and metrics. The SDK reads the other ``OTEL_*`` names."""
 
     otel_sdk_disabled: bool = False
     otel_exporter_otlp_endpoint: str | None = None
     otel_exporter_otlp_traces_endpoint: str | None = None
+    otel_exporter_otlp_metrics_endpoint: str | None = None
+    otel_metrics_exporter: str | None = None
     otel_service_name: str | None = None
 
     @property
@@ -41,6 +43,13 @@ class TracingSettings(_EnvSettings):
         """Tracing needs somewhere to send spans."""
         endpoint = self.otel_exporter_otlp_endpoint or self.otel_exporter_otlp_traces_endpoint
         return bool(endpoint) and not self.otel_sdk_disabled
+
+    @property
+    def metrics_enabled(self) -> bool:
+        """Metrics need an endpoint of their own; the exporter ``none`` turns them off."""
+        if self.otel_sdk_disabled or self.otel_metrics_exporter == "none":
+            return False
+        return bool(self.otel_exporter_otlp_metrics_endpoint)
 
 
 class DatabaseSettings(LoggingSettings):
@@ -323,6 +332,9 @@ class RelaySettings(_ProcessSettings):
     relay_backoff_max_seconds: float = Field(default=30.0, gt=0)
     outbox_retention_seconds: int = Field(default=604_800, ge=0)
     outbox_cleanup_interval_seconds: float = Field(default=300.0, gt=0)
+    # The other consumer groups, read only to report their backlog as a metric.
+    alerts_consumer_group: str = Field(default="alerts", min_length=1)
+    investigator_consumer_group: str = Field(default="investigator", min_length=1)
 
 
 class WorkerSettings(_ProcessSettings):

@@ -4,9 +4,10 @@ import asyncio
 
 import structlog
 
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
+from hawkxdr.core.metric_catalogue import CONSUMER_MESSAGES
 from hawkxdr.core.process import stop_on_signals
 from hawkxdr.core.settings import WorkerSettings
 from hawkxdr.event_bus import create_bus
@@ -37,6 +38,7 @@ def main() -> None:
     settings = WorkerSettings()
     configure_logging(settings.log_level)
     tracing.configure("hawkxdr-worker")
+    metrics.zero(CONSUMER_MESSAGES, consumer="worker")
     asyncio.run(serve(settings))
 
 

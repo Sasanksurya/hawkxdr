@@ -185,13 +185,8 @@ async def test_five_failed_logins_make_one_incident_and_one_signed_alert(
     [point] = points
     assert isinstance(point, NumberDataPoint)
     assert point.value == 1
-    assert dict(point.attributes or {}) == {
-        "destination_id": str(added.destination_id),
-        "kind": "webhook",
-        "attempt": 1,
-        "result": "sent",
-        "status_code": 200,
-    }
+    # A closed set of words only: the destination's ID is a tenant's and stays off metrics.
+    assert dict(point.attributes or {}) == {"kind": "webhook", "result": "sent"}
 
 
 async def _ready(factory: SessionFactory, tenant: Tenant) -> bool:

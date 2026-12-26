@@ -11,10 +11,11 @@ from opentelemetry import trace
 from pydantic import JsonValue
 from sqlalchemy import insert
 
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import GuardDecisionRecord, OutboxMessage
 from hawkxdr.core.db.session import tenant_session
+from hawkxdr.core.metric_catalogue import GUARD_DECISIONS
 from hawkxdr.event_bus.topics import GUARD_DECISION_TYPE, GUARD_TOPIC
 from hawkxdr.guard.base import (
     Action,
@@ -121,6 +122,18 @@ def bypass(modes: TenantGuardSettings) -> Verdict:
     )
 
 
+def _outcome(verdict: Verdict) -> str:
+    """Return the metric word for what became of the decision."""
+    if verdict.bypassed:
+        return "bypassed"
+    if verdict.engine_error:
+        return "engine_error"
+    if verdict.dry_run:
+        return "dry_run"
+    softened = verdict.decided_action is Action.BLOCK and verdict.action is not Action.BLOCK
+    return "alert_only" if softened else "enforced"
+
+
 class Guard:
     """Decides and records checks for every tenant. Holds no state between them."""
 
@@ -130,12 +143,15 @@ class Guard:
         tenant_settings: TenantSettingsResolver,
         sessions: SessionFactory,
         max_content_bytes: int,
+        *,
+        surface: str = "api",
     ) -> None:
         """Check with ``engine`` and record through ``sessions``."""
         self._engine = engine
         self._tenant_settings = tenant_settings
         self._sessions = sessions
         self._max_content_bytes = max_content_bytes
+        self._surface = surface
 
     async def check(self, org_id: UUID, app_id: UUID, check: CheckInput) -> tuple[UUID, Verdict]:
         """Return the recorded verdict and its ID.
@@ -332,4 +348,12 @@ class Guard:
                     },
                 )
             )
+        # Only after the commit: a decision that was not recorded was never given.
+        metrics.add(
+            GUARD_DECISIONS,
+            surface=self._surface,
+            stage=check.stage,
+            action=verdict.action.value,
+            outcome=_outcome(verdict),
+        )
         return decision_id

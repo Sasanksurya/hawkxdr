@@ -186,6 +186,6 @@ The alerts process needs the same `HAWKXDR_MASTER_KEY` as the API: it decrypts d
 Each attempt is a span `alerts.deliver` with `hawkxdr.destination_id`,
 `hawkxdr.destination_kind`, `hawkxdr.alert_kind`, `hawkxdr.attempt`, `hawkxdr.alert_result`
 and `http.response.status_code`, and adds 1 to the counter `hawkxdr.alerts.deliveries`
-(`destination_id`, `kind`, `attempt`, `result`, `status_code`). Spans pass the same
-allowlist as every other span. Metrics are exported only if
-`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` is set.
+(`kind` and `result` only: no destination ID, which stays on the span and in the log). Spans
+pass the same allowlist as every other span. Metrics are exported only if
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` is set; see `OBSERVABILITY.md`.

@@ -8,10 +8,11 @@ from hawkxdr.alerts.processor import AlertProcessor
 from hawkxdr.alerts.pseudonyms import Pseudonymizer
 from hawkxdr.alerts.sender import Sender
 from hawkxdr.alerts.ssrf import Transport
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import create_engine, create_session_factory
 from hawkxdr.core.logging import configure_logging
+from hawkxdr.core.metric_catalogue import ALERT_DELIVERIES, CONSUMER_MESSAGES
 from hawkxdr.core.process import stop_on_signals
 from hawkxdr.core.settings import AlertSendSettings, AlertSettings
 from hawkxdr.event_bus import create_bus
@@ -51,7 +52,7 @@ async def serve(settings: AlertSettings) -> None:
         Sender(transport_for(settings)),
         Pseudonymizer(settings.master_key),
     )
-    worker = Worker(settings, bus, sessions, HandlerRegistry(), processor)
+    worker = Worker(settings, bus, sessions, HandlerRegistry(), processor, kind="alerts")
     log.info("alerts_started", consumer=worker.name)
     try:
         await worker.run(stop)
@@ -67,6 +68,8 @@ def main() -> None:
     settings = AlertSettings()
     configure_logging(settings.log_level)
     tracing.configure("hawkxdr-alerts")
+    metrics.zero(CONSUMER_MESSAGES, consumer="alerts")
+    metrics.zero(ALERT_DELIVERIES)
     asyncio.run(serve(settings))
 
 

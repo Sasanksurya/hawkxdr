@@ -21,7 +21,8 @@ from hawkxdr.alerts.webhook_signing import (
     TIMESTAMP_HEADER,
     signature_header,
 )
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
+from hawkxdr.core.metric_catalogue import ALERT_DELIVERIES
 
 RETRYABLE_STATUSES = frozenset({408, 429})
 log = structlog.get_logger(__name__)
@@ -105,16 +106,8 @@ class Sender:
             span.set_attribute("hawkxdr.alert_result", result.result)
             if result.status_code is not None:
                 span.set_attribute("http.response.status_code", result.status_code)
-        tracing.counter("hawkxdr.alerts.deliveries", "Alert delivery attempts by result.").add(
-            1,
-            {
-                "destination_id": str(destination_id),
-                "kind": destination_kind,
-                "attempt": attempt,
-                "result": result.result,
-                "status_code": result.status_code or 0,
-            },
-        )
+        # No destination ID: it is a tenant's, and it is on the span and in the log.
+        metrics.add(ALERT_DELIVERIES, kind=destination_kind, result=result.result)
         log.info(
             "alert_attempt",
             destination_id=str(destination_id),

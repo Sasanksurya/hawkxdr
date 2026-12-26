@@ -39,7 +39,8 @@ the two images.
 | **Trivy** 0.77.0, config | `backend/Dockerfile`, `console/Dockerfile` | **Compose files**: Trivy has no checks for them, which is why there are Semgrep rules |
 | **Syft** 1.58.0 | An SPDX list of what is in each image | It lists; it judges nothing |
 
-Also not scanned: the third-party images Compose runs (Postgres, Redis, OPA, Jaeger), the OPA
+Also not scanned: the third-party images Compose runs (Postgres, Redis, OPA, Jaeger, and the
+optional Prometheus and Grafana; Dependabot proposes new tags for all of them), the OPA
 policies beyond `make policy`, and the running system.
 
 **nginx in the console image is not checked by Trivy.** The official `nginx` image installs nginx

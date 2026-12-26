@@ -24,6 +24,8 @@ from hawkxdr.approvals import operators, service, views
 from hawkxdr.approvals.errors import ApprovalRefused
 from hawkxdr.approvals.operators import VerifiedOperator
 from hawkxdr.audit import tenant_check
+from hawkxdr.core import metrics
+from hawkxdr.core.metric_catalogue import AUTH_FAILURES, AUTH_RATE_LIMITED
 from hawkxdr.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, CursorInvalid
 from hawkxdr.executor import service as executor
 from hawkxdr.guard.base import Severity
@@ -105,6 +107,7 @@ async def _authenticate(
     failed_key = f"hawkxdr:rl:operator-authfail:{peer}"
     failed = await limiter.count(failed_key)
     if failed.count >= settings.operator_rate_failed_auth_per_minute:
+        metrics.add(AUTH_FAILURES, surface="operator", outcome="throttled")
         return _limited(failed.retry_after)
     operator = (
         None
@@ -115,6 +118,7 @@ async def _authenticate(
     )
     if operator is None:
         await limiter.hit(failed_key)
+        metrics.add(AUTH_FAILURES, surface="operator", outcome="refused")
         log.warning("operator_auth_failed", client=peer)
         return _unauthorized()
     kind, limit = (
@@ -124,6 +128,7 @@ async def _authenticate(
     )
     hit = await limiter.hit(f"hawkxdr:rl:operator:{operator.token_id}:{kind}")
     if hit.count > limit:
+        metrics.add(AUTH_RATE_LIMITED, surface="operator", kind=kind)
         return _limited(hit.retry_after)
     return operator
 

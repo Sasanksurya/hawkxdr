@@ -19,11 +19,12 @@ from opentelemetry import trace
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.crypto import SecretBox
 from hawkxdr.core.db.engine import SessionFactory
 from hawkxdr.core.db.models import McpServer, McpTool
 from hawkxdr.core.db.session import tenant_session
+from hawkxdr.core.metric_catalogue import GATEWAY_CALLS, GATEWAY_DURATION
 from hawkxdr.core.settings import McpGatewaySettings
 from hawkxdr.guard.base import Action
 from hawkxdr.guard.service import CheckInput, Guard
@@ -136,10 +137,6 @@ class Gateway:
         self._locks: dict[UUID, asyncio.Lock] = {}
         self._running: dict[UUID, int] = {}
         self._touched: dict[UUID, float] = {}
-        self._calls = tracing.counter("hawkxdr.mcp_gateway.calls", "Gateway tool calls by result.")
-        self._latency = tracing.histogram(
-            "hawkxdr.mcp_gateway.call_duration", "Gateway call latency.", "s"
-        )
 
     async def authenticate(self, raw: str) -> Principal | None:
         """Return who ``raw`` proves, from the database, or ``None``.
@@ -258,12 +255,14 @@ class Gateway:
                 span.set_attribute("hawkxdr.mcp.result_action", state.result_action)
                 if code != "allowed":
                     span.set_status(trace.StatusCode.ERROR)
-                metric = {k: v for k, v in attributes.items() if k != "hawkxdr.app_id"}
-                metric["decision_reason"] = code
-                metric["args_decision"] = state.args_decision
-                metric["guard_action"] = state.guard_action
-                self._calls.add(1, metric)
-                self._latency.record(elapsed, metric)
+                # No organization, server or tool: those are on the span, never on a metric.
+                metrics.add(
+                    GATEWAY_CALLS,
+                    decision_reason=code,
+                    args_decision=state.args_decision,
+                    guard_action=state.guard_action,
+                )
+                metrics.record(GATEWAY_DURATION, elapsed, decision_reason=code)
                 log.info(
                     "mcp_gateway_call",
                     token_id=str(principal.token_id),

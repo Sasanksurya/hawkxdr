@@ -1,34 +1,31 @@
-"""Counters of the investigator. Attributes come from closed sets: no ID, no content."""
+"""Counters of the investigator. Labels come from closed sets: no ID, no content."""
 
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics
+from hawkxdr.core.metric_catalogue import (
+    INVESTIGATIONS,
+    INVESTIGATOR_BUDGET_DENIALS,
+    INVESTIGATOR_SKIPPED,
+    INVESTIGATOR_TOKENS,
+)
 from hawkxdr.investigator.graph import Outcome
 
 
 def record(provider: str, outcome: Outcome) -> None:
     """Count one finished investigation and the tokens it used."""
-    tracing.counter(
-        "hawkxdr.investigator.investigations", "Investigations by provider, result and action."
-    ).add(
-        1,
-        {
-            "provider": provider,
-            "result_code": outcome.code,
-            "action": outcome.action.value,
-            "budget": outcome.budget,
-            "stored": outcome.persist,
-        },
+    metrics.add(
+        INVESTIGATIONS,
+        provider=provider,
+        result_code=outcome.code,
+        action=outcome.action.value,
+        budget=outcome.budget,
+        stored="true" if outcome.persist else "false",
     )
-    tokens = tracing.counter("hawkxdr.investigator.tokens", "Model tokens by provider and kind.")
-    tokens.add(outcome.input_tokens, {"provider": provider, "kind": "input"})
-    tokens.add(outcome.output_tokens, {"provider": provider, "kind": "output"})
+    metrics.add(INVESTIGATOR_TOKENS, outcome.input_tokens, provider=provider, kind="input")
+    metrics.add(INVESTIGATOR_TOKENS, outcome.output_tokens, provider=provider, kind="output")
     if outcome.code == "budget_exceeded":
-        tracing.counter(
-            "hawkxdr.investigator.budget_denials", "Model calls refused by a budget."
-        ).add(1, {"provider": provider, "limit": outcome.budget})
+        metrics.add(INVESTIGATOR_BUDGET_DENIALS, provider=provider, limit=outcome.budget)
 
 
 def skipped(reason: str) -> None:
     """Count a message that led to no investigation: ``disabled`` or ``already_done``."""
-    tracing.counter("hawkxdr.investigator.skipped", "Incident messages skipped by reason.").add(
-        1, {"reason": reason}
-    )
+    metrics.add(INVESTIGATOR_SKIPPED, reason=reason)

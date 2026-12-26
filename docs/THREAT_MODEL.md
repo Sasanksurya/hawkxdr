@@ -217,6 +217,8 @@ The detailed table is in `CONSOLE.md`.
 | OP-4 | I | Traces read by anyone on the host | Jaeger is published on loopback; spans are filtered | `test_tracing.py::test_spans_carry_no_secrets_or_event_data` | Jaeger has no login |
 | OP-5 | D | Loss of the single Redis, Postgres or master key | None beyond volumes | `ARCHITECTURE.md` | No replication, backup or key rotation |
 | OP-6 | E | A long-running service holds owner credentials | It runs one command, partition maintenance | `deploy/docker-compose.yml` | Replacing it is open |
+| OP-7 | I | Metrics carry tenant data | Names, labels and values are from a fixed list; the exporter drops the rest | `OBSERVABILITY.md`, `test_metrics.py::test_nothing_from_a_request_reaches_the_exported_bytes` | Totals show how busy the whole platform is |
+| OP-8 | T, I | Metrics read or forged on the host or the Compose network | Optional profile; loopback only; Grafana needs a password | `test_metrics.py::test_the_observability_services_are_optional_bounded_and_local`, `deploy/gate.py` | Prometheus has no login |
 
 ### 11. Build and supply chain
 

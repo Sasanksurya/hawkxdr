@@ -69,6 +69,7 @@ async def check_content(
     return await signed.handle(
         request,
         credentials,
+        surface="guard",
         scope=REQUIRED_SCOPE,
         max_bytes=lambda resources: resources.settings.guard_max_body_bytes,
         work=_check,

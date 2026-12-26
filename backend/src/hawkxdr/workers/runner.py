@@ -17,9 +17,10 @@ from opentelemetry.instrumentation.utils import suppress_instrumentation
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from hawkxdr.core import tracing
+from hawkxdr.core import metrics, tracing
 from hawkxdr.core.backoff import backoff_delay
 from hawkxdr.core.db.engine import SessionFactory
+from hawkxdr.core.metric_catalogue import CONSUMER_MESSAGES
 from hawkxdr.core.process import heartbeat, pause
 from hawkxdr.core.settings import WorkerSettings
 from hawkxdr.event_bus import BusUnavailableError, Delivery, Envelope, EventBus
@@ -54,12 +55,16 @@ class Worker:
         sessions: SessionFactory,
         registry: HandlerRegistry,
         processor: Processor | None = None,
+        *,
+        kind: str = "worker",
     ) -> None:
         """Consume from ``bus`` under a name unique to this instance.
 
         ``processor`` replaces the event processor, which correlates events and builds
-        evidence; the alerts process uses it so that it loads no masking model.
+        evidence; the alerts process uses it so that it loads no masking model. ``kind`` names
+        the consumer group in metrics.
         """
+        self._kind = kind
         self._settings = settings
         self._bus = bus
         self._sessions = sessions
@@ -80,6 +85,9 @@ class Worker:
         self._paused = False
         # Probes and resumptions since a message last got through.
         self._outage_rounds = 0
+
+    def _count(self, outcome: str) -> None:
+        metrics.add(CONSUMER_MESSAGES, consumer=self._kind, outcome=outcome)
 
     async def run(self, stop: asyncio.Event) -> None:
         """Consume until ``stop`` is set, then finish the work in flight.
@@ -190,6 +198,7 @@ class Worker:
 
     def _hold(self, delivery: Delivery, error: Exception) -> None:
         self._held[delivery.source, delivery.entry_id] = delivery
+        self._count("outage")
         trace.get_current_span().set_attribute("hawkxdr.outcome", "outage")
         log.warning("message_left_pending", error=type(error).__name__)
         self._pause(error)
@@ -254,6 +263,7 @@ class Worker:
                 settings.worker_retry_max_seconds,
             )
             await self._bus.retry(delivery, delay)
+            self._count("retry")
             trace.get_current_span().set_attribute("hawkxdr.outcome", "retry")
             log.warning(
                 "message_retry_scheduled",
@@ -273,6 +283,7 @@ class Worker:
                 await self._dead_letter(delivery, reason, context)
             case RetryLater(delay_seconds=delay):
                 await self._bus.retry(delivery, delay)
+                self._count("deferred")
                 self._outage_rounds = 0
                 trace.get_current_span().set_attribute("hawkxdr.outcome", "deferred")
                 log.info("message_deferred", delay_seconds=round(delay, 3), **context)
@@ -280,6 +291,7 @@ class Worker:
                 await self._bus.ack(delivery)
                 self._outage_rounds = 0
                 label = "processed" if new else "duplicate"
+                self._count(label)
                 trace.get_current_span().set_attribute("hawkxdr.outcome", label)
                 log.info("message_processed", duplicate=not new, **context)
 
@@ -312,6 +324,7 @@ class Worker:
         self, delivery: Delivery, reason: str, context: dict[str, str] | None = None
     ) -> None:
         await self._bus.dead_letter(delivery, reason)
+        self._count("dead_letter")
         trace.get_current_span().set_attribute("hawkxdr.outcome", "dead_letter")
         log.error(
             "message_dead_lettered",
