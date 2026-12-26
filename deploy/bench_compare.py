@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import json
 import os
+import secrets
 import shutil
 import signal
 import statistics
@@ -223,7 +224,8 @@ async def set_profile(up: bool, env: Mapping[str, str]) -> None:
 async def switch(case: str, extra: Mapping[str, str] | None = None) -> None:
     """Put the stack into ``case``, with the application, OPA and Jaeger started afresh."""
     env = {EXPORTER: CASES[case], PROVIDER: "fake", **(extra or {})}
-    await set_profile(case == "up", env)
+    # Grafana refuses to start without one. This one is never shown, and goes with the container.
+    await set_profile(case == "up", {**env, "GRAFANA_ADMIN_PASSWORD": secrets.token_hex(24)})
     # Jaeger keeps traces in memory only, so this also empties it.
     await compose("restart", "opa", "jaeger", env=env)
     fresh = ("up", "-d", "--no-build", "--no-deps", "--force-recreate")
