@@ -759,14 +759,24 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
 - **Grafana 13.4.1 was pinned three days after its release**, inside the 7 days Dependabot waits,
   because it fixes security advisories.
 - A scheduled `audit-verify` and its alert, noted for stage 9 above, are still not built.
-- **The gate check "guard: normal input allowed" fails at times, and the cause is not settled.**
-  The guard blocks because OPA misses its 100 ms limit (`engine_error`, fail closed).
-  - *Measured:* it failed in 2 of the 4 gate runs that reached the guard checks while building
-    9a, one with the profile up and one with it down. In 22 earlier gate runs still in the local
-    database it did not fail, though the first warm-up check often missed the limit.
+- **The gate check "guard: normal input allowed" failed more often after the metrics change: in 2
+  of 4 runs, against 0 of 22 before. The cause is not proven.**
+  - *What happens:* OPA does not answer within the 100 ms limit, so the guard fails closed and
+    blocks (`engine_error`). One failure was with the profile up and one with it down. The 22
+    earlier runs are those still in the local database; their first warm-up check often missed
+    the limit too, but the real check never did.
   - *Not reproduced outside the gate:* no misses in 1200 checks under steady load, or in 320
     checks right after recreating `api` (and, for half, OPA), with metric sending on and off.
-  - *Not known:* whether sending metrics adds to it. A repeat of the gate's first part with
-    sending on and off stopped after one run (a Compose command timed out).
-  - *Likely weakness, not changed:* the gate warms the guard with 3 checks, and the API has
-    4 worker processes, so the real check can be the first one a worker serves.
+  - *Not ruled out:* that metrics add to it. A repeat of the gate's first part with sending on
+    and off stopped after one run, when a Compose command timed out.
+  - *What was changed:* only the gate's warm-up. It sent 3 throw-away checks in a row, which do
+    not reach all 4 API worker processes. It now sends 48 that overlap, one every 10 ms; each
+    worker served at least 8 in three trials with `api` and OPA restarted. The limit, the guard
+    and the policy are as before.
+  - *Since the change:* three gate runs, all passed. Profile down: 59 passed, 2 skipped. Profile
+    up, twice: 61 passed. Three passes are too few to call it fixed.
+  - *Still open:* some warm-up checks missed the limit, and more did with the profile up: 1 of 48
+    in the run with it down, 14 and 28 of 48 in the two with it up. The checks overlap, so they
+    also slow each other. This hints that the running profile makes the guard miss its limit more
+    often under load on this machine; three runs, in a fixed order, do not prove it. A miss blocks
+    a normal request, so compare the guard with the profile up and down in 9b.

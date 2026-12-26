@@ -1533,10 +1533,17 @@ class Gate:
         require(await count(a.org_id, kept) == 0, "the address is in the evidence")
 
     async def warm_guard(self) -> None:
-        """Send throw-away checks so OPA is warm before the real ones; answers are ignored."""
-        for _ in range(3):
-            with contextlib.suppress(Exception):  # throw-away: only the real checks count
-                await self.guard(self.tenant("A"), "warm-up")
+        """Send throw-away checks so OPA and every API worker are warm before the real ones.
+
+        A caller cannot choose the worker, and an idle API gives most requests to the same one.
+        Checks that overlap reach them all: 48, one every 10 ms, gave each of the 4 workers at
+        least 6. Their answers are ignored; the real check is sent once and never repeated.
+        """
+        checks = []
+        for _ in range(48):
+            checks.append(asyncio.create_task(self.guard(self.tenant("A"), "warm-up")))
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*checks, return_exceptions=True)
 
     async def guard_allows(self) -> None:
         """Allow a normal input, by policy."""
