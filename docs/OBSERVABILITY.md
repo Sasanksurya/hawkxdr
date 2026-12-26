@@ -7,7 +7,8 @@ Jaeger (README, "Tracing").
 
 ## Start and stop
 
-`make up` does not start the profile.
+`make up` does not start the profile. On a small machine, read the first warning under
+[Limits](#limits) before you start it.
 
 1. Add `GRAFANA_ADMIN_PASSWORD=` with a long random value to `deploy/.env`. This prints one:
 
@@ -125,6 +126,13 @@ The gateway also records how long each call took
 
 ## Limits
 
+- **Warning: on a small machine, the guard may block normal requests more often while this
+  profile runs.** The guard gives its policy engine 100 ms to answer. If it does not, the guard
+  fails closed by default and blocks the request, harmless or not. In three gate runs on a
+  machine with about 5.8 GB of memory, 1 of 48 warm-up checks missed that limit with the profile
+  down, and 14 and 28 of 48 with it up. **The cause is not proven:** the runs were few and in a
+  fixed order, and the checks overlapped. Stage 9b will compare the two (`PROGRESS.md`). Until
+  then, stop the profile when you do not need it: `make observability-down`.
 - **Prometheus has no login.** Any user of this machine, and any container on the Compose
   network, can read the metrics and can write false ones. It is published on 127.0.0.1 only.
   Do not publish it further without a proxy that authenticates.

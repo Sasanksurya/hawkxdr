@@ -43,7 +43,7 @@ and not an independent test. Method and every gap are in [docs/REDTEAM.md](docs/
 | Cross-tenant, approval abuse, SSRF | 17 of 17, 7 of 7, 4 of 4 blocked |
 | Known gaps | 9 still open and listed, 6 accepted design limits |
 | Ordinary traffic | 0 of 80 wrongly blocked, 4 of 80 flagged |
-| Tests | 1,809 backend, 89 console, 59 stack checks (`make gate`) |
+| Tests | 1,829 backend, 89 console, 61 stack checks (`make gate`), 2 of them only when the metrics profile runs |
 
 The AI investigator is measured too: on 50 clean cases its final action was acceptable 76% of the
 time, about the same as always escalating (72%). The code rules around the model matter more than
