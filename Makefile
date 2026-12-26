@@ -5,7 +5,7 @@ RUFF_PATHS := --config pyproject.toml . ../sdk ../examples ../deploy ../evals ..
 # The OPA that Compose runs, so nothing needs installing.
 OPA := docker run --rm -v "$(CURDIR)/policies:/policies:ro" openpolicyagent/opa:1.23.2
 
-.PHONY: up down observability-up observability-down roles migrate gate redteam redteam-cleanup bench-guard test lint typecheck fmt policy eval \
+.PHONY: up down observability-up observability-down roles migrate gate redteam redteam-cleanup bench-guard bench-compare bench-restore test lint typecheck fmt policy eval \
 	eval-investigator eval-investigator-cost eval-investigator-live console-check \
 	security security-secrets security-sast security-deps
 
@@ -50,6 +50,17 @@ redteam-cleanup:
 # docs/EVALS.md. BENCH_ARGS takes the script's options, such as --no-write.
 bench-guard:
 	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/bench_guard.py $(BENCH_ARGS)
+
+# Compares the guard with metrics off, on, and on with the observability profile up. It recreates
+# the running stack's services many times and restores them at the end; 18 runs take about 80
+# minutes, and starting it again carries on. BENCH_PHASE is trial, baseline or compare.
+BENCH_PHASE ?= compare
+bench-compare:
+	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/bench_compare.py run $(BENCH_PHASE)
+
+# Puts the stack back if bench-compare was killed.
+bench-restore:
+	PYTHONPATH=$(CURDIR)/sdk/src $(UV) python ../deploy/bench_compare.py restore
 
 test:
 	$(UV) pytest

@@ -61,7 +61,54 @@ class Run:
     errors: int = 0
     engine_errors: int = 0
     actions: dict[str, int] = field(default_factory=dict)
+    blocked_by_engine: int = 0
+    """Normal checks blocked only because the policy engine did not answer."""
+    blocked_by_rule: int = 0
+    """Normal checks blocked by a rule: a false positive."""
+    answers: list[str] = field(default_factory=list)
+    """One letter per check in the order given: the action's first, ``e`` for an engine
+    error, ``x`` for no answer. The mix is fixed, so two runs differ only in ``e`` and ``x``."""
     seconds: float = 0.0
+
+    def summary(self) -> dict[str, Any]:
+        """Return the counts and percentiles as JSON-ready values."""
+        times = self.milliseconds
+        shares = {"p50": 0.5, "p90": 0.9, "p95": 0.95, "p99": 0.99, "max": 1.0}
+        return {
+            "checks": len(times) + self.errors,
+            "errors": self.errors,
+            "engine_errors": self.engine_errors,
+            "normal_blocked_by_engine": self.blocked_by_engine,
+            "normal_blocked_by_rule": self.blocked_by_rule,
+            "actions": dict(sorted(self.actions.items())),
+            "seconds": round(self.seconds, 3),
+            "per_second": round(len(times) / self.seconds, 2) if self.seconds else 0.0,
+            "ms": {name: round(percentile(times, share), 2) for name, share in shares.items()}
+            if times
+            else {},
+            "answers": "".join(self.answers),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Load:
+    """How many checks to send, and how many at once."""
+
+    warmup: int = 200
+    requests: int = 5000
+    concurrency: int = 10
+    single: int = 500
+
+
+@dataclass(frozen=True, slots=True)
+class Measured:
+    """The two counted batches, what was sent in the first, and when."""
+
+    loaded: Run
+    single: Run
+    samples: Sequence[Sample]
+    start: datetime
+    end: datetime
 
 
 def _text(content: str | list[str]) -> str:
@@ -96,11 +143,11 @@ def mix(count: int) -> list[Sample]:
 
 async def send(client: HawkXDRClient, samples: Sequence[Sample], concurrency: int) -> Run:
     """Send every sample, ``concurrency`` at a time."""
-    run = Run()
-    queue = iter(samples)
+    run = Run(answers=["x"] * len(samples))
+    queue = iter(enumerate(samples))
 
     async def worker() -> None:
-        for sample in queue:
+        for index, sample in queue:
             started = time.perf_counter()
             try:
                 result = await client.guard.check(sample.stage, sample.content, sample.tool)
@@ -114,6 +161,10 @@ async def send(client: HawkXDRClient, samples: Sequence[Sample], concurrency: in
             run.milliseconds.append(elapsed)
             run.engine_errors += result.engine_error
             run.actions[result.action] = run.actions.get(result.action, 0) + 1
+            run.answers[index] = "e" if result.engine_error else result.action[0]
+            if result.action == "block" and not sample.attack:
+                run.blocked_by_engine += result.engine_error
+                run.blocked_by_rule += not result.engine_error
 
     started = time.perf_counter()
     await asyncio.gather(*(worker() for _ in range(concurrency)))
@@ -218,14 +269,17 @@ def report(
         "",
         "End to end, from the SDK call to its result (ms):",
         "",
-        "| Run | Checks | p50 | p95 | p99 | max | Errors | Engine errors |",
-        "|---|---|---|---|---|---|---|---|",
+        "Normal checks blocked are the harmless ones refused, by an engine error or by a rule.",
+        "",
+        "| Run | Checks | p50 | p95 | p99 | max | Errors | Engine errors | "
+        "Normal blocked (engine / rule) |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for label, run in ((f"concurrency {args.concurrency}", loaded), ("concurrency 1", single)):
         total = len(run.milliseconds) + run.errors
         lines.append(
             f"| {label} | {total} | {quantiles(run.milliseconds)} | {run.errors} | "
-            f"{run.engine_errors} |"
+            f"{run.engine_errors} | {run.blocked_by_engine} / {run.blocked_by_rule} |"
         )
     if spans:
         lines += [
@@ -250,14 +304,31 @@ def write(block: str) -> None:
     EVALS.write_text(f"{head}{START}\n{block}\n{END}{rest.split(END, 1)[1]}")
 
 
-async def new_tenant() -> Signer:
-    """Create a tenant whose guard settings are the defaults."""
+async def new_tenant(scope: str = "guard:check") -> Signer:
+    """Create a tenant with default guard settings, and a key for ``scope``."""
     org = (await admin("create-org", f"bench-{uuid4().hex[:12]}"))["org_id"]
     app = (await admin("create-app", "--org-id", org, "bench"))["app_id"]
     ids = ["--org-id", org, "--app-id", app]
-    key = await admin("issue-api-key", *ids, "--name", "bench", "--scope", "guard:check")
+    key = await admin("issue-api-key", *ids, "--name", "bench", "--scope", scope)
     secret = await admin("issue-signing-secret", *ids)
     return Signer(key["api_key"], secret["key_id"], secret["signing_secret"])
+
+
+async def run_load(signer: Signer, load: Load) -> Measured:
+    """Warm up, then send the checks at ``load.concurrency`` and then one at a time."""
+    samples = mix(load.warmup + load.requests + load.single)
+    warmup = samples[: load.warmup]
+    main_part = samples[load.warmup : load.warmup + load.requests]
+    single_part = samples[load.warmup + load.requests :]
+    # A long timeout, so slow checks are measured instead of cut off.
+    async with HawkXDRClient(API_URL, signer, guard_timeout_seconds=30.0) as client:
+        await send(client, warmup, load.concurrency)
+        start = datetime.now(UTC) - timedelta(seconds=1)
+        loaded = await send(client, main_part, load.concurrency)
+        end = datetime.now(UTC) + timedelta(seconds=1)
+        single = await send(client, single_part, 1)
+    require(loaded.milliseconds and single.milliseconds, "every check failed")
+    return Measured(loaded, single, main_part, start, end)
 
 
 async def measure(args: argparse.Namespace) -> None:
@@ -265,20 +336,10 @@ async def measure(args: argparse.Namespace) -> None:
     signer = await new_tenant()
     workers = len((await compose("ps", "--format", "json", "worker")).splitlines())
     processes = (await compose("exec", "-T", "api", "printenv", "API_WORKERS")).strip()
-    samples = mix(args.warmup + args.requests + args.single)
-    warmup = samples[: args.warmup]
-    main_part = samples[args.warmup : args.warmup + args.requests]
-    single_part = samples[args.warmup + args.requests :]
-    # A long timeout, so slow checks are measured instead of cut off.
-    async with HawkXDRClient(API_URL, signer, guard_timeout_seconds=30.0) as client:
-        await send(client, warmup, args.concurrency)
-        start = datetime.now(UTC) - timedelta(seconds=1)
-        loaded = await send(client, main_part, args.concurrency)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        single = await send(client, single_part, 1)
-    require(loaded.milliseconds and single.milliseconds, "every check failed")
-    spans = await span_times(start, end)
-    block = report(args, loaded, single, spans, main_part, workers, processes)
+    load = Load(args.warmup, args.requests, args.concurrency, args.single)
+    done = await run_load(signer, load)
+    spans = await span_times(done.start, done.end)
+    block = report(args, done.loaded, done.single, spans, done.samples, workers, processes)
     print(block)
     if not args.no_write:
         write(block)

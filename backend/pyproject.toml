@@ -69,7 +69,7 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py", "../deploy/bench_guard.py", "../deploy/security_gate.py", "../evals", "../simulator/src"]
+files = ["src", "tests", "migrations", "../sdk/src", "../examples", "../deploy/gate.py", "../deploy/bench_guard.py", "../deploy/bench_intake.py", "../deploy/bench_compare.py", "../deploy/security_gate.py", "../evals", "../simulator/src"]
 mypy_path = "src:../sdk/src:../simulator/src:../deploy:.."
 plugins = ["pydantic.mypy"]
 
