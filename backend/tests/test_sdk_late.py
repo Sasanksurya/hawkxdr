@@ -189,6 +189,8 @@ async def test_a_callers_transport_is_only_closed_by_aclose(fake: FakeApi) -> No
         fake.hang = True
         # Far more than may stay late, so most of them are stopped.
         await asyncio.gather(*(ask(client) for _ in range(60)))
+        # The server may not have begun with them yet, and then none runs either.
+        await until(lambda: fake.running == MAX_LATE_CALLS)
         await until(lambda: fake.running == 0)
         assert own.closed == 0
         fake.healthy()

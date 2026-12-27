@@ -87,7 +87,9 @@
     guard found, one of them fixed (the OPA client's connection pool). The 50 ms target is **not
     met** (`docs/EVALS.md`)
   - Moved to future work: 9c PgBouncer and a chaos test, 9d Kubernetes
-- [ ] 10 Packaging + release
+- [x] 10 Packaging + release: v0.1.0 prepared (`CHANGELOG.md`, SDK package, `release.yml`, quick
+  start, `docs/ARCHITECTURE.md` brought up to date). **Not tagged:** the maintainer does that, with
+  the steps in the README
 
 Post-release: integrations, README, hosted deploy, demo, interview prep
 
@@ -688,7 +690,7 @@ management stay in the CLI.
 - `ci.yml`'s `backend` job keeps its checkout credentials, and the older workflows pin actions
   by tag.
 - Redis has no password inside the Compose network; Jaeger's UI has no login.
-- `docs/ARCHITECTURE.md` still shows finished stages as planned.
+- `docs/ARCHITECTURE.md` still shows finished stages as planned. **Done in stage 10.**
 - The OPA version is written in Compose, the Makefile and `ci.yml`; Dependabot updates only the
   first.
 
@@ -814,7 +816,43 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
 - **5 of 4,500 intake requests got a `503`** in the baseline. The reason was not captured.
 - The local database holds about 170,000 more guard decisions, under `bench-*` organizations.
 
+## Open after 10
+
+Done in 10: the release workflow and its check (`deploy/release_check.py`), the changelog, the SDK's
+README and metadata, a tested quick start, and an architecture page checked against the code. No
+product code changed.
+
+- **The release workflow has never run.** Only a real tag can show: the login and push to GHCR,
+  whether GitHub makes the new packages private, handing files from job to job, creating the
+  GitHub Release, and a real re-run. Its scripts were run here with stand-ins for `docker` and
+  `gh` (`backend/tests/test_release.py`).
+- **The tag rule is not set.** It is a repository setting (README, "Making a release"). Until then
+  anyone with write access can tag a commit whose workflow has no check.
+- **The workflow does not look at CI or scan the images.** Tag only a commit whose CI and Security
+  runs are green.
+- **The SDK's build tool (`hatchling`) is not pinned**, so a later build can differ slightly.
+- **The first guard check on brand-new containers timed out** in the SDK (0.5 s) and, failing closed,
+  blocked a harmless prompt. After two restarts of the API and OPA, 16 of 16 runs answered in time.
+  Seen before (after 2c); not fixed here, and the quick start says to run it again.
+- **A flaky test, older than this stage, is fixed:**
+  `tests/test_sdk_late.py::test_a_callers_transport_is_only_closed_by_aclose` failed 4 of 4 times on
+  `main` when run by itself. It waited until the fake server ran no call, which was already true
+  before the server had begun with them, so 20 late calls were still open and the next check
+  answered `timeout`, as it should at that bound. It now waits for them to arrive first. Only the
+  test changed.
+- Checked: lint and `mypy --strict` clean; `test_release`, `test_threat_model`, `test_sdk_guard`,
+  `test_sdk_late` and `test_redteam` passed, the flaky test only after its fix;
+  `actionlint` and `zizmor` clean; both images built with the workflow's own step; the wheel and the
+  source archive installed and imported in clean environments. The full suite and the gate were not
+  run.
+- Quick start tried on 2026-12-27 from a clean clone of this branch, as a Compose project of its
+  own and with the fake investigator: every step worked but that first check. The backend's
+  packages were downloaded and installed anew; the console image and the base images came from this
+  machine's Docker cache. The console was asked through its proxy, not looked at in a browser. Not
+  tried: another machine, macOS, or the clone from GitHub itself.
+
 ## Future work
 
 - 9c: PgBouncer in the Compose stack, and a chaos test.
 - 9d: Kubernetes.
+- Fixes 2 to 5 for the guard's speed (the table under "Open after 9b"). Fix 5 is not approved.
