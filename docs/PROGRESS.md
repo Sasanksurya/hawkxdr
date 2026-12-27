@@ -88,8 +88,9 @@
     met** (`docs/EVALS.md`)
   - Moved to future work: 9c PgBouncer and a chaos test, 9d Kubernetes
 - [x] 10 Packaging + release: v0.1.0 prepared (`CHANGELOG.md`, SDK package, `release.yml`, quick
-  start, `docs/ARCHITECTURE.md` brought up to date). **Not tagged:** the maintainer does that, with
-  the steps in the README
+  start, `docs/ARCHITECTURE.md` brought up to date) and tagged on commit `41476c6`. The workflow
+  pushed the images; its last job failed, so the GitHub Release was created by hand (see "Open
+  after 10")
 
 Post-release: integrations, README, hosted deploy, demo, interview prep
 
@@ -822,10 +823,21 @@ Done in 10: the release workflow and its check (`deploy/release_check.py`), the 
 README and metadata, a tested quick start, and an architecture page checked against the code. No
 product code changed.
 
-- **The release workflow has never run.** Only a real tag can show: the login and push to GHCR,
-  whether GitHub makes the new packages private, handing files from job to job, creating the
-  GitHub Release, and a real re-run. Its scripts were run here with stand-ins for `docker` and
-  `gh` (`backend/tests/test_release.py`).
+- **Creating a GitHub Release from the workflow is still unproven.** `v0.1.0` is tagged, and its run
+  on 2026-12-27 checked the tag, built the SDK and pushed both images to GHCR. The last job,
+  `release`, then failed each time: it asked GitHub for `commits/tags/v0.1.0`, and the answer was
+  422 "No commit found for SHA: tags/v0.1.0". The GitHub Release was created by hand from the
+  workflow's own files (the wheel, the source archive and the notes are the same as the run's
+  artifacts).
+  - *The images needed a second try:* on the first, GHCR answered `denied` at the end of the API
+    image's push. **Re-run failed jobs** then pushed both. Why it was denied is not known. Both can
+    be pulled without signing in.
+  - *Fixed after the tag:* the job now asks for `commits/refs/tags/<tag>`. A read-only call for
+    `v0.1.0`, an annotated tag, answers `41476c6`. The stand-in for `gh` in
+    `backend/tests/test_release.py` had accepted any path; it now refuses what GitHub refuses, and
+    the test fails on the old line.
+  - *Not shown:* `gh release create` inside the workflow. It first runs with the next version's tag:
+    the workflow in `v0.1.0` keeps the old line, and that release exists.
 - **The tag rule is not set.** It is a repository setting (README, "Making a release"). Until then
   anyone with write access can tag a commit whose workflow has no check.
 - **The workflow does not look at CI or scan the images.** Tag only a commit whose CI and Security
