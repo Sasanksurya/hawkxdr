@@ -834,13 +834,14 @@ product code changed.
 - **The first guard check on brand-new containers timed out** in the SDK (0.5 s) and, failing closed,
   blocked a harmless prompt. After two restarts of the API and OPA, 16 of 16 runs answered in time.
   Seen before (after 2c); not fixed here, and the quick start says to run it again.
-- **A flaky test, older than this stage:**
-  `tests/test_sdk_late.py::test_a_callers_transport_is_only_closed_by_aclose` waits until the fake
-  server has no running call, but the client can still count its 20 stopped calls then, and answers
-  `timeout` at once, as it should at that bound. Run by itself it failed 4 of 4 times on `main`; it
-  passed with its whole file and in CI. The test should wait for the client instead. Not changed.
+- **A flaky test, older than this stage, is fixed:**
+  `tests/test_sdk_late.py::test_a_callers_transport_is_only_closed_by_aclose` failed 4 of 4 times on
+  `main` when run by itself. It waited until the fake server ran no call, which was already true
+  before the server had begun with them, so 20 late calls were still open and the next check
+  answered `timeout`, as it should at that bound. It now waits for them to arrive first. Only the
+  test changed.
 - Checked: lint and `mypy --strict` clean; `test_release`, `test_threat_model`, `test_sdk_guard`,
-  `test_sdk_late` and `test_redteam` passed, the flaky test only when its file was run again alone;
+  `test_sdk_late` and `test_redteam` passed, the flaky test only after its fix;
   `actionlint` and `zizmor` clean; both images built with the workflow's own step; the wheel and the
   source archive installed and imported in clean environments. The full suite and the gate were not
   run.
