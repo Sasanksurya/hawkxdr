@@ -802,11 +802,15 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
   | 4 | Each check tests its database connection twice | Test only connections that were idle | After a database restart some checks fail. It must stay an error, never an allow |
   | 5 | Background workers compete for the CPU | Give the guard priority | Not approved: it delays detection |
 
-- **The Python SDK has the same connection bug, not fixed.** `client.guard.check` puts
-  `asyncio.timeout` around a shared httpx client. In a check against a stalling fake server, the
-  client lost all 100 connections; then 50 of 50 guard checks timed out against a healthy server, and
-  `send_events` failed too. Until it is fixed, an application in that state needs a new client. With
-  `guard_fail_mode="open"` its content passes unchecked.
+- **The Python SDK had the same connection bug; fixed on 2026-12-27.** `client.guard.check` put
+  `asyncio.timeout` around a shared httpx client. After enough late answers every check timed out
+  against a healthy server, `send_events` failed too, and with `guard_fail_mode="open"` content
+  passed unchecked. It now works as the OPA client does (`backend/tests/test_sdk_late.py`). Left:
+  - Checked with lint, `mypy --strict` and 21 test files, all that use the SDK among them: 541 passed. The full
+    suite (1868) and the gate were not run again.
+  - Applications have to update the SDK to get the fix.
+  - With a `transport` of the application's own, the connections are that transport's. The SDK never
+    replaces it, so a call the application itself cancels can still lose a place in it.
 - **5 of 4,500 intake requests got a `503`** in the baseline. The reason was not captured.
 - The local database holds about 170,000 more guard decisions, under `bench-*` organizations.
 

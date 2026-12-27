@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Python client for sending signed events to HawkXDR."
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["httpx>=0.29.0"]
+dependencies = ["anyio>=4.0", "httpx>=0.29.0"]
 
 [build-system]
 requires = ["hatchling"]

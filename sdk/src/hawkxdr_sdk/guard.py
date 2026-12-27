@@ -7,7 +7,6 @@ means the caller is misconfigured (any other 4xx) raises ``HawkXDRError``.
 Content is never logged, and never put in an error.
 """
 
-import asyncio
 import json
 import logging
 from collections.abc import Mapping
@@ -137,11 +136,7 @@ class GuardClient:
         body = json.dumps(payload, separators=(",", ":")).encode()
 
         try:
-            # Bounds the whole call; httpx's timeouts apply to each step of it.
-            async with asyncio.timeout(self._timeout):
-                response = await self._transport.post(
-                    GUARD_PATH, body, timeout_seconds=self._timeout
-                )
+            response = await self._transport.post_within(GUARD_PATH, body, self._timeout)
         except (TimeoutError, httpx.TimeoutException):
             return self._failed("timeout")
         except (httpx.HTTPError, OSError):

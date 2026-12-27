@@ -66,15 +66,20 @@ class FakeOpa:
         self.open = 0
         self.running = 0
         self.answered = 0
-        self._waiting: list[asyncio.StreamWriter] = []
+        self._waiting: list[tuple[asyncio.StreamWriter, bytes]] = []
 
     def healthy(self) -> None:
         """Answer everything at once from now on."""
         self.delay, self.hang, self.stall_after = 0.0, False, None
 
-    def _answer(self, writer: asyncio.StreamWriter) -> None:
-        body = json.dumps({"result": self.result}).encode()
-        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+    def reply(self, head: bytes) -> tuple[bytes, dict[str, Any]]:
+        """Return the status line and body for the request that starts with ``head``."""
+        return b"200 OK", {"result": self.result}
+
+    def _answer(self, writer: asyncio.StreamWriter, head: bytes) -> None:
+        status, answer = self.reply(head)
+        body = json.dumps(answer).encode()
+        writer.write(b"HTTP/1.1 %s\r\nContent-Length: %d\r\n\r\n" % (status, len(body)) + body)
         self.answered += 1
 
     def _stall(self, steps: int) -> None:
@@ -93,10 +98,10 @@ class FakeOpa:
                 length = int(head.split(b"content-length: ")[1].split(b"\r\n")[0])
                 await reader.readexactly(length)
                 if self.stall_after is not None:
-                    self._waiting.append(writer)
+                    self._waiting.append((writer, head))
                     if len(self._waiting) == GROUP:
                         for waiting in self._waiting:
-                            self._answer(waiting)
+                            self._answer(*waiting)
                         self._waiting.clear()
                         self._stall(self.stall_after)
                     continue
@@ -109,7 +114,7 @@ class FakeOpa:
                     await asyncio.sleep(self.delay)
                 finally:
                     self.running -= 1
-                self._answer(writer)
+                self._answer(writer, head)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:

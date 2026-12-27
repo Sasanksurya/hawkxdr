@@ -702,3 +702,6 @@ scale and reliability (9).
 | **The benchmark forces the fake investigator and resumes after an interruption; a run in which the machine slept is marked invalid and kept** | Use the stack as it is; drop bad runs | No benchmark may call a model provider, and a dropped run cannot be judged. |
 | **The benchmarks are not in CI** | A small load test there | A shared runner's numbers mean nothing here. |
 | **9c (PgBouncer, chaos test) and 9d (Kubernetes) move to future work** (decided by the owner) | Build them now | Time. |
+| **The SDK gets the same fix, inside the transport that `send_events` and the guard share** | A client of its own for the guard; only httpx's timeouts | A call that is cancelled, by the SDK or by the application, then replaces the client for both. At the bound a check answers `timeout`, so no new `client_failure` value. |
+| **The SDK never replaces a client that has the caller's own `transport`** | Replace it too | A second client would share the transport's connections, and closing the first would close them. `aclose()` still closes it, as before. |
+| **`anyio` is a declared dependency of the SDK** | Rely on httpx to bring it | It is imported directly. httpx already needs it, so nothing new is installed. |
