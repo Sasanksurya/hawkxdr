@@ -173,12 +173,29 @@ def test_the_run_goes_on_only_when_there_is_no_release(
     assert (done.returncode == 0) is allowed, done.stdout
 
 
+def github(tagged: str) -> str:
+    """Return a stand-in for ``gh`` that finds commits only where GitHub does.
+
+    The tag ``v0.1.0`` is on ``tagged`` and a branch of the same name is on another commit. The
+    answers are those GitHub gave in December 2026: the short name is the branch, and
+    ``tags/v0.1.0`` is refused although the documentation names that form.
+    """
+    commits = "api repos/o/r/commits"
+    return f"""case "$*" in
+      "{commits}/refs/tags/v0.1.0 --jq .sha") echo {tagged} ;;
+      "{commits}/v0.1.0 --jq .sha" | "{commits}/heads/v0.1.0 --jq .sha" | \\
+        "{commits}/refs/heads/v0.1.0 --jq .sha") echo {"c" * 40} ;;
+      api*) echo "gh: No commit found for SHA: ${{2#*/commits/}} (HTTP 422)" >&2; exit 1 ;;
+    esac"""
+
+
 @pytest.mark.parametrize("tagged", [COMMIT, "b" * 40], ids=["same commit", "tag moved"])
 def test_a_tag_that_moved_since_the_build_is_not_released(tmp_path: Path, tagged: str) -> None:
     text = script("release", "Create the GitHub Release")
     env = {"COMMIT": COMMIT, "GH_TOKEN": "t", "REPOSITORY": "o/r", "TAG": "v0.1.0"}
-    done, calls = run(text, tmp_path, {"gh": f"echo {tagged}"}, **env)
+    done, calls = run(text, tmp_path, {"gh": github(tagged)}, **env)
     created = [call for call in calls if call.startswith("gh release create")]
-    assert (done.returncode == 0) is (tagged == COMMIT)
+    assert (done.returncode == 0) is (tagged == COMMIT), done.stdout + done.stderr
+    assert (f"now names another commit ({tagged})" in done.stdout) is (tagged != COMMIT)
     assert len(created) == (1 if tagged == COMMIT else 0)
     assert not [call for call in calls if "delete" in call or "edit" in call or "upload" in call]

@@ -217,7 +217,9 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          tagged=$(gh api "repos/$REPOSITORY/commits/tags/$TAG" --jq .sha)
+          # The full name: GitHub refuses `tags/$TAG`, and `$TAG` alone may be a branch. The answer
+          # is the commit, also for an annotated tag.
+          tagged=$(gh api "repos/$REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
           if [ "$tagged" != "$COMMIT" ]; then
             echo "::error::$TAG now names another commit ($tagged) than this run built"
             exit 1
