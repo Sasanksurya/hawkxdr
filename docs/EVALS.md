@@ -179,6 +179,76 @@ Engine errors are checks where OPA did not answer within 100 ms under load. They
 closed, so those checks were blocked for that reason alone: usually under 0.5%, and 2% in
 the worst run.
 
+### Stage 9b: load tests and metrics (measured 2026-12-27)
+
+**The 50 ms p99 target is still not met.** The best p99 at concurrency 10 was 418 ms, the worst
+2,031 ms.
+
+- Same machine as above, with the load generator on it: 8 logical CPUs, 5.8 GiB of memory, 4 API
+  processes, tracing on. These numbers say nothing about production or capacity.
+- The load, mix, warm-up and target are those of `make bench-guard`. The investigator used the fake
+  provider in every run.
+- Every run, bad ones included, is in `evals/performance/results/`. `make bench-compare` repeats them.
+- All of this is from **before** the connection pool fix below.
+
+**Baseline**, 3 runs, metrics sent and the observability profile down:
+
+| Guard | Median (range) |
+|---|---|
+| p50 / p99 at concurrency 10 (ms) | 206 (178 to 238) / 1,463 (1,252 to 1,508) |
+| Checks/s | 43.5 (41 to 44) |
+| Engine errors in 5000 | 138 (92 to 197) |
+| Normal checks blocked by them | 114 (75 to 155) |
+| p50 / p99 alone (ms) | 35 (33 to 46) / 112 (87 to 118) |
+
+| Intake | p50 (ms) | p99 (ms) | Events/s |
+|---|---|---|---|
+| Single events, concurrency 10 | 162 | 1,925 | 41 |
+| Single events, one at a time | 29 | 64 | 32 |
+| Batches of 20, concurrency 10 | 256 | 2,521 | 501 |
+
+5 of 4,500 intake requests got a `503`; the reason was not captured. Why this is slower than on
+2026-12-14, or than the same setup in the next table, is not explained.
+
+**Metrics off, sent, and sent with the profile up**, 6 runs each, in every order:
+
+| Median (range) | Off | Sent, profile down | Sent, profile up |
+|---|---|---|---|
+| p50 at 10 (ms) | 173 (134 to 234) | 181 (147 to 195) | 184 (129 to 259) |
+| p99 at 10 (ms) | 789 (499 to 1,306) | 844 (418 to 1,058) | 976 (436 to 2,031) |
+| Checks/s | 52 (35 to 56) | 47 (43 to 74) | 41 (34 to 67) |
+| Engine errors in 5000 | 38 (27 to 163) | 68 (11 to 189) | 120 (13 to 1,080) |
+| Normal checks blocked by them | 30 (24 to 135) | 56 (9 to 151) | 99 (12 to 862) |
+| p99 alone (ms) | 77 (51 to 430) | 77 (47 to 114) | 128 (97 to 306) |
+| Misses in a burst of 48 | 33 (0 to 36) | 12 (0 to 27) | 30 (2 to 44) |
+
+A difference is "shown" here only if all 6 rounds agree on its direction.
+
+- **Shown:** with the profile up instead of down, p99 alone was higher in 6 of 6 rounds, by a median
+  of 42 ms (19 to 259), or 74%. Against metrics off it was higher in only 4 of 6.
+- **Not settled:** everything else, engine errors included (up instead of down: higher in 4 of 6).
+- Apart from engine errors, every run gave the same decisions. No rule blocked a normal check.
+
+**Where the time goes:**
+
+1. **Late OPA calls broke the connection pool.** After about 5,000 calls against a slow fake server,
+   every later call failed, even with a healthy server. The run with 1,080 engine errors fits this:
+   every check failed from about number 4,250 on. That process's pool was not inspected. Fixed, see
+   below.
+2. **Connections pile onto one API process.** In 2 of 3 instrumented runs one of the 4 had 9 of the
+   10. Its p50 was 214 and 297 ms, against 38 and 55 ms for the process with one.
+3. **OPA is rarely the slow part.** It answered in 0.9 ms (p50) and 22 ms (p99). In 264 of 279 late
+   calls the API process itself stood still for over half of the wait.
+4. **Full garbage collections stop the process** for up to 2.2 s. They caused the 12 longest stalls
+   in the run that was checked.
+5. **Each check tests its database connection twice,** about 20% of its time in the busy process.
+6. **Background work competes for the CPU.** In 3 shorter rounds, p99 at 10 was 540, 585 and 700 ms,
+   and 252, 321 and 270 ms with the relay stopped.
+
+**Fixed: only the first.** Its effect on speed was **not measured**. It is a bug fix: tests show that
+the guard answers again once OPA does (`backend/tests/test_opa_client.py`). The rest are in
+`PROGRESS.md`.
+
 ## Alerts (stage 3c)
 
 Measured 2026-12-18 on the development machine; these are test and gate counts, not

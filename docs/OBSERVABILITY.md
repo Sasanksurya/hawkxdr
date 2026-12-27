@@ -113,8 +113,8 @@ Prometheus estimates the edges of each step.
 | Guard on tool arguments | What the guard answered for a call's arguments: `allow`, `block`, `alert`, `engine_error`, `bypassed`, `unavailable`, or `skipped` (the call was denied first) | The guard on tool results; those are in "Decisions by action" |
 
 The gateway also records how long each call took
-(`hawkxdr_mcp_gateway_call_duration_seconds`). No panel shows it, because load tests come first
-(Stage 9b).
+(`hawkxdr_mcp_gateway_call_duration_seconds`). No panel shows it, because the gateway has not been
+load tested.
 
 ### Investigator
 
@@ -130,9 +130,20 @@ The gateway also records how long each call took
   profile runs.** The guard gives its policy engine 100 ms to answer. If it does not, the guard
   fails closed by default and blocks the request, harmless or not. In three gate runs on a
   machine with about 5.8 GB of memory, 1 of 48 warm-up checks missed that limit with the profile
-  down, and 14 and 28 of 48 with it up. **The cause is not proven:** the runs were few and in a
-  fixed order, and the checks overlapped. Stage 9b will compare the two (`PROGRESS.md`). Until
-  then, stop the profile when you do not need it: `make observability-down`.
+  down, and 14 and 28 of 48 with it up.
+
+  Stage 9b compared the two in 6 runs each (`EVALS.md`), and **did not settle it**:
+
+  | Median (range) | Profile down | Profile up |
+  |---|---|---|
+  | Engine errors in 5000 checks | 68 (11 to 189) | 120 (13 to 1,080) |
+  | Normal checks blocked by them | 56 (9 to 151) | 99 (12 to 862) |
+  | p99, one check at a time (ms) | 77 (47 to 114) | 128 (97 to 306) |
+
+  Engine errors were higher with the profile up in 4 of 6 rounds, which is too few to call. The p99
+  of one check at a time was higher in all 6. These runs are from before a bug fix in the guard's
+  OPA client, which may account for the worst one. Stop the profile when you do not need it:
+  `make observability-down`.
 - **Prometheus has no login.** Any user of this machine, and any container on the Compose
   network, can read the metrics and can write false ones. It is published on 127.0.0.1 only.
   Do not publish it further without a proxy that authenticates.

@@ -685,3 +685,20 @@ scale and reliability (9).
 | **No latency panel, although the gateway records call durations** | Show the histogram now | Nothing here has been load tested, and a panel reads as a claim. Stage 9b. |
 | **The gate skips the two metrics checks when neither service runs** | Start the profile from the gate; fail when down | The profile is optional. With only one of the two running, the checks fail. |
 | **The gate warms the guard with 48 overlapping checks, one every 10 ms, instead of 3 in a row** (approved). The 100 ms limit, the guard and the policy are unchanged, and the real check is still sent once | Raise the limit; retry the real check; measure the cause first; three bursts of 8 | After the metrics change "guard: normal input allowed" failed in 2 of 4 gate runs, against 0 of 22 before. **The cause is not proven, and metrics are not ruled out.** The API has 4 worker processes, and checks sent one at a time left at least one with none in 2 of 3 tries, even with 24; three bursts of 8 left one with none in 3 of 3. This removes one possible cause. It can also hide a slower first check, so it is not evidence that metrics cost nothing. |
+
+
+## Stage 9b: load tests and the OPA client
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **Only fix 1, the OPA client's connection pool, is built** (decided by the owner, for lack of time) | Fixes 2 to 4 as well | It is a bug with a security effect. The others are about speed and are listed in `PROGRESS.md`. |
+| **Fix 5, CPU priority for the guard over background workers, is not approved** | Build it | It delays detection. |
+| **A late OPA call runs in its own task and is left to end by itself; its answer is thrown away** | Cancel it from outside, as before; only httpx's own timeouts; a new client after each timeout | An asyncio cancellation at the wrong moment loses the call's place in httpcore's pool for good (encode/httpcore issues 1093 and 1115; no release that fixes it was found). httpx's timeouts are per step, so they do not hold a total limit. The decision is still made at 100 ms. |
+| **An answer finished after the limit does not count, even if it is there when the caller looks** | Use it if it is there | A process that stood still sees the answer and the limit together. The limit then depends on the clock, not on which came first. |
+| **At most 20 late calls per client, for 1 s each. Past that, OPA is not asked and the check is an engine error at once** | No bound; wait for a free place | Without a bound a hanging OPA collects calls and memory. The check follows the tenant's fail mode, as for any engine error. |
+| **A late call over the bound is stopped through an anyio scope, and its client gets no new calls** | Keep using the client | httpcore's cleanup is shielded from anyio's cancellation but not from asyncio's. Issue 1093 reports a loss even so, hence the new client. |
+| **The regression test makes the event loop stand still right after the answers arrive** | A server that is only slow; patching httpcore | Being slow near the limit did not fill the old client's pool in 6 patterns tried. This breaks it every time, and touches no library code. |
+| **Three cases are compared in 6 rounds, each order once; "shown" needs all 6 to agree** | More runs of one order; compare medians only | The machine drifts more than the cases differ. The rule was set before the runs. |
+| **The benchmark forces the fake investigator and resumes after an interruption; a run in which the machine slept is marked invalid and kept** | Use the stack as it is; drop bad runs | No benchmark may call a model provider, and a dropped run cannot be judged. |
+| **The benchmarks are not in CI** | A small load test there | A shared runner's numbers mean nothing here. |
+| **9c (PgBouncer, chaos test) and 9d (Kubernetes) move to future work** (decided by the owner) | Build them now | Time. |

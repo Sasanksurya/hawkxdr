@@ -83,7 +83,10 @@
 - [ ] 9 Scale + reliability
   - [x] 9a metrics: optional Prometheus and Grafana profile, one dashboard from files, a
     catalogue of allowed names and values, two more gate checks, `docs/OBSERVABILITY.md`
-  - [ ] 9b load tests
+  - [x] 9b load tests: guard and intake measured, metrics compared on and off, causes of the slow
+    guard found, one of them fixed (the OPA client's connection pool). The 50 ms target is **not
+    met** (`docs/EVALS.md`)
+  - Moved to future work: 9c PgBouncer and a chaos test, 9d Kubernetes
 - [ ] 10 Packaging + release
 
 Post-release: integrations, README, hosted deploy, demo, interview prep
@@ -737,8 +740,8 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
     forward the port. 5 times in 225 starts of the Redis that
     `test_nothing_is_lost_while_redis_is_down` starts for itself, with three sessions running
     at once; not once in 120 starts with no tests running. None of the ports was in a range
-    Windows had reserved. Postgres and OPA test containers are published the same way, though
-    this was not seen with them.
+    Windows had reserved. Postgres and OPA test containers are published the same way. In stage
+    9b it hit a Postgres, with three groups running at once: 317 tests of that group errored.
   - *Likely fix, not tried:* in `tests/conftest.py`, when a container cannot be reached,
     replace it with a new one (and so a new port), up to three times.
 - `tests/test_approvals.py::test_the_api_answers_every_authentication_failure_alike` ends a
@@ -748,8 +751,8 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
 ## Open after 9a
 
 - **No alerts.** Ideas are listed in `docs/OBSERVABILITY.md`.
-- **No load tests and no speed claims.** That is 9b. The gateway records call durations, and no
-  panel shows them yet.
+- **The MCP gateway is not load tested.** It records call durations, and no panel shows them. The
+  guard and intake were measured in 9b.
 - **Prometheus has no login.** It is optional and on loopback only, but any container on the
   Compose network can read it and write false numbers to it.
 - **No "service down" signal.** A stopped process drops out of "Processes reporting". If the
@@ -778,5 +781,36 @@ passed. The slow-handler test's 0.3 s limit was raised too, though it was not se
   - *Still open:* some warm-up checks missed the limit, and more did with the profile up: 1 of 48
     in the run with it down, 14 and 28 of 48 in the two with it up. The checks overlap, so they
     also slow each other. This hints that the running profile makes the guard miss its limit more
-    often under load on this machine; three runs, in a fixed order, do not prove it. A miss blocks
-    a normal request, so compare the guard with the profile up and down in 9b.
+    often under load on this machine; three runs, in a
+    fixed order, do not prove it. 9b compared them in 6 runs each and did not settle it
+    (`docs/EVALS.md`).
+
+## Open after 9b
+
+- **The 50 ms p99 target is not met**, and the effect of the one fix on speed is not measured.
+- Checked after the fix, on 2026-12-27: lint and `mypy --strict` clean; 1860 tests passed, 317 of
+  them only when run again (an unreachable test database, see the known issue under 8d);
+  `make gate` once with the profile down: 59 passed, 0 failed, 2 skipped (the metrics checks). An
+  earlier gate run was cut off by a restart of WSL and gave no result. The gate was not run with the
+  profile up.
+- **Proven causes with a possible fix, not built** (numbers in `docs/EVALS.md`):
+
+  | | Cause | Possible fix | Cost or risk |
+  |---|---|---|---|
+  | 2 | Connections pile onto one of the 4 API processes | A listening socket for each process | More even, not perfectly. A process that dies must not leave its socket taking connections |
+  | 3 | Full garbage collections stop a process for up to 2.2 s | `gc.freeze()` after startup, collection stays on | Memory per process has to be checked |
+  | 4 | Each check tests its database connection twice | Test only connections that were idle | After a database restart some checks fail. It must stay an error, never an allow |
+  | 5 | Background workers compete for the CPU | Give the guard priority | Not approved: it delays detection |
+
+- **The Python SDK has the same connection bug, not fixed.** `client.guard.check` puts
+  `asyncio.timeout` around a shared httpx client. In a check against a stalling fake server, the
+  client lost all 100 connections; then 50 of 50 guard checks timed out against a healthy server, and
+  `send_events` failed too. Until it is fixed, an application in that state needs a new client. With
+  `guard_fail_mode="open"` its content passes unchecked.
+- **5 of 4,500 intake requests got a `503`** in the baseline. The reason was not captured.
+- The local database holds about 170,000 more guard decisions, under `bench-*` organizations.
+
+## Future work
+
+- 9c: PgBouncer in the Compose stack, and a chaos test.
+- 9d: Kubernetes.
