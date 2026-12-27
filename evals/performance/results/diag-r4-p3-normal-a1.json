@@ -1,0 +1,274 @@
+{
+ "phase": "diag",
+ "round": 4,
+ "position": 3,
+ "case": "normal",
+ "intake": false,
+ "attempt": 1,
+ "status": "ok",
+ "reason": "",
+ "counted": true,
+ "started_at": "2026-12-27T06:07:53+00:00",
+ "commit": "d0ac8f2",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "marks": {
+  "burst": 6972.617758428,
+  "burst_end": 6974.01370712,
+  "load": 6975.60952961,
+  "load_end": 7034.720892576,
+  "c1_seconds": 9.770243521000339,
+  "c10_seconds": 45.53930856599982
+ },
+ "before": {
+  "guard_decision_rows": 303545,
+  "memory": {
+   "free_mb": 202,
+   "available_mb": 2938,
+   "swap_used_mb": 140
+  },
+  "container_memory": {
+   "hawkxdr-api-1": "560.5MiB",
+   "hawkxdr-investigator-1": "145.7MiB",
+   "hawkxdr-relay-1": "84.67MiB",
+   "hawkxdr-worker-2": "171.4MiB",
+   "hawkxdr-mcp-gateway-1": "111.1MiB",
+   "hawkxdr-alerts-1": "126.8MiB",
+   "hawkxdr-worker-1": "174.8MiB",
+   "hawkxdr-audit-1": "134.5MiB",
+   "hawkxdr-maintenance-1": "120.3MiB",
+   "hawkxdr-console-1": "13.94MiB",
+   "hawkxdr-postgres-1": "342.6MiB",
+   "hawkxdr-opa-1": "19.03MiB",
+   "hawkxdr-redis-1": "57.92MiB",
+   "hawkxdr-jaeger-1": "18.56MiB"
+  },
+  "investigator_provider": "fake"
+ },
+ "burst": {
+  "checks": 48,
+  "errors": 0,
+  "engine_errors": 1,
+  "normal_blocked": 1,
+  "ms": {
+   "p50": 318.7,
+   "max": 746.5
+  }
+ },
+ "load": {
+  "warmup": 200,
+  "requests": 2500,
+  "concurrency": 10,
+  "single": 200
+ },
+ "pg_commits_rollbacks": [
+  "508557 398548",
+  "518812 406378"
+ ],
+ "cpu_percent": [
+  {
+   "hawkxdr-api-1": 207.54,
+   "hawkxdr-investigator-1": 26.29,
+   "hawkxdr-relay-1": 12.2,
+   "hawkxdr-worker-2": 43.66,
+   "hawkxdr-mcp-gateway-1": 14.13,
+   "hawkxdr-alerts-1": 25.8,
+   "hawkxdr-worker-1": 45.11,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 90.14,
+   "hawkxdr-opa-1": 31.43,
+   "hawkxdr-redis-1": 8.46,
+   "hawkxdr-jaeger-1": 2.5
+  },
+  {
+   "hawkxdr-api-1": 154.73,
+   "hawkxdr-investigator-1": 9.42,
+   "hawkxdr-relay-1": 24.2,
+   "hawkxdr-worker-2": 51.51,
+   "hawkxdr-mcp-gateway-1": 0.22,
+   "hawkxdr-alerts-1": 8.8,
+   "hawkxdr-worker-1": 41.0,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 87.81,
+   "hawkxdr-opa-1": 23.93,
+   "hawkxdr-redis-1": 12.71,
+   "hawkxdr-jaeger-1": 0.87
+  },
+  {
+   "hawkxdr-api-1": 182.87,
+   "hawkxdr-investigator-1": 10.58,
+   "hawkxdr-relay-1": 11.14,
+   "hawkxdr-worker-2": 30.16,
+   "hawkxdr-mcp-gateway-1": 0.17,
+   "hawkxdr-alerts-1": 8.43,
+   "hawkxdr-worker-1": 35.58,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 62.21,
+   "hawkxdr-opa-1": 24.06,
+   "hawkxdr-redis-1": 8.45,
+   "hawkxdr-jaeger-1": 1.07
+  },
+  {
+   "hawkxdr-api-1": 165.16,
+   "hawkxdr-investigator-1": 10.38,
+   "hawkxdr-relay-1": 5.75,
+   "hawkxdr-worker-2": 43.59,
+   "hawkxdr-mcp-gateway-1": 0.54,
+   "hawkxdr-alerts-1": 48.01,
+   "hawkxdr-worker-1": 31.85,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 86.22,
+   "hawkxdr-opa-1": 31.09,
+   "hawkxdr-redis-1": 8.23,
+   "hawkxdr-jaeger-1": 0.39
+  },
+  {
+   "hawkxdr-api-1": 151.27,
+   "hawkxdr-investigator-1": 11.52,
+   "hawkxdr-relay-1": 9.74,
+   "hawkxdr-worker-2": 48.6,
+   "hawkxdr-mcp-gateway-1": 0.24,
+   "hawkxdr-alerts-1": 12.73,
+   "hawkxdr-worker-1": 37.07,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 95.71,
+   "hawkxdr-opa-1": 23.83,
+   "hawkxdr-redis-1": 12.41,
+   "hawkxdr-jaeger-1": 0.99
+  },
+  {
+   "hawkxdr-api-1": 147.81,
+   "hawkxdr-investigator-1": 23.71,
+   "hawkxdr-relay-1": 5.86,
+   "hawkxdr-worker-2": 41.72,
+   "hawkxdr-mcp-gateway-1": 1.57,
+   "hawkxdr-alerts-1": 11.23,
+   "hawkxdr-worker-1": 29.02,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 89.63,
+   "hawkxdr-opa-1": 24.24,
+   "hawkxdr-redis-1": 6.33,
+   "hawkxdr-jaeger-1": 1.47
+  },
+  {
+   "hawkxdr-api-1": 156.5,
+   "hawkxdr-investigator-1": 11.16,
+   "hawkxdr-relay-1": 9.33,
+   "hawkxdr-worker-2": 35.76,
+   "hawkxdr-mcp-gateway-1": 0.13,
+   "hawkxdr-alerts-1": 17.68,
+   "hawkxdr-worker-1": 38.76,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.0,
+   "hawkxdr-postgres-1": 91.62,
+   "hawkxdr-opa-1": 26.46,
+   "hawkxdr-redis-1": 6.78,
+   "hawkxdr-jaeger-1": 0.85
+  },
+  {
+   "hawkxdr-api-1": 34.8,
+   "hawkxdr-investigator-1": 3.94,
+   "hawkxdr-relay-1": 4.11,
+   "hawkxdr-worker-2": 8.09,
+   "hawkxdr-mcp-gateway-1": 0.1,
+   "hawkxdr-alerts-1": 3.56,
+   "hawkxdr-worker-1": 8.56,
+   "hawkxdr-audit-1": 0.0,
+   "hawkxdr-maintenance-1": 0.0,
+   "hawkxdr-console-1": 0.2,
+   "hawkxdr-postgres-1": 12.96,
+   "hawkxdr-opa-1": 6.2,
+   "hawkxdr-redis-1": 2.78,
+   "hawkxdr-jaeger-1": 0.25
+  }
+ ],
+ "concurrency_10": {
+  "checks": 2500,
+  "errors": 0,
+  "engine_errors": 5,
+  "normal_blocked_by_engine": 4,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 516,
+   "allow": 1683,
+   "block": 301
+  },
+  "seconds": 45.539,
+  "per_second": 54.9,
+  "ms": {
+   "p50": 171.84,
+   "p90": 308.29,
+   "p95": 354.67,
+   "p99": 585.31,
+   "max": 1316.97
+  },
+  "answers": "aaaaabaaaabaaaaaaaaaaaababaaaaaaaaaaaaaaaaaaababaaaaabaababaaaaaaaaaaaaaaaaaaaaaaabaaaabbaaaaaaaaaabaabbaaaaaabaaaaabbaaaaaabaaaabaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabababaaaaaaabaaaaaaaaabaaaaaaaaaabaaaaabaaaaaaabaaaaaaaabaaaaabaaaaaaaaabaaaaabaaaabaeaaaaaaaaaaaaaaaaaaabaaaabaaaaabaaaaaabbaaaaaaaaaaaaaaaaaaaaaabaabaaaaaaabaaaaaaaaaabbbaababaaaaaaaaaaaaaaaaababaabaabaaaaaaabaaaaababbbaaaaaaaaaaaaaaaaaaaabababaababaaaaaabaaaabbbaababaaababaaaaaaaaaaaaaabbaaaaaaaaaaaaaaabaaabaabaaaaaaabaaabaaabaaaaaaeaaaabaabaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaabaaaaaaaabaaabaaaaaaaabaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaabaaaaaaabaaaaaaaaaaaaaaaaaaaabaaaababaaaabaabaaaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaababaaaaaaaaaaaaaaaaaaaaaabaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaaaaaaaaababaaaaaaaaaaabaaaaaaaaaaaaabaaabaaaaaaabaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaabbaaaaaaaaaaabaaaaabaaaabaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaabaaaaaaaabaaaaaaaaaabaabbaabaaaaaaaaabaaaaaaabaaaaaaaaaaaaabaaaaabaaaaaaaaaaaaaaaaaaabaaaaababbaaaaaaaababaaaaaaaaaaaaaaabaaabaaaaaaaaaabaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaababaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaabaaaaabbaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaabaaaaabaaaaaaaabaaaaaaaaaaaabaaaaaaabaaaaaaaabaaabaaaaaaaaabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaabaaabaaaabaaabaaaaaaaabaaaaaaaabaabaaaaaaaaaaaaaaaabaaaaaaaaaaaaaabaaaaabaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaabbbbabaaaaaaaabbabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaabaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaababaaaaabaaaaaaaaaaaaabaaaaabaaabaaabaaaaabaaaaaaaababaaaaaaaaaaaaaaaaaabaaaaaaaaaabbaaaaaaaaaaaabaabaabaaaaabaaaaabaaaababaaaaaaaabaaaaaaaaaaaaaaaaabaaaabaaaaaabaaabaaaaaaaaaaeaaeaaaaaaaaaaaaaaaaaaaaaabbaaaabaabaaaaababaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaabaaaaaaaaaabbaaaaababaaaaaabaaaaaaaaaaaaaaaabbaaaaaaaaaababaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaaaaaabaaaaaaaababaaaaabaaaaaabaaaaaaaaaaaaaaaaabaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaabaaabaaaabaaaaaaaabaaaabaaaaaaaaaaaaaabaabaaaabbaaaaabaaabaaaabaaaaaaaabaaeaaaabbbaaabaabaabbaabbaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaabaaaaaabaaaaaaaaaaaabaaaaaababaaaaabaabaaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaababaaaaaaaaaaaaaaaaaaabaabaabaaabaaaaaaaabbaaaaaabaaaaaaabaaaaabaaaaaaabaaaaaaabaaabbaaabaaaaaaaaaabbbaaaaaaaaabababaaaabaaaaaaabbabaaa"
+ },
+ "concurrency_1": {
+  "checks": 200,
+  "errors": 0,
+  "engine_errors": 0,
+  "normal_blocked_by_engine": 0,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 41,
+   "allow": 141,
+   "block": 18
+  },
+  "seconds": 9.77,
+  "per_second": 20.47,
+  "ms": {
+   "p50": 40.77,
+   "p90": 74.79,
+   "p95": 81.06,
+   "p99": 106.2,
+   "max": 935.28
+  },
+  "answers": "aaaaaaaaaaaabaaaaaaaaaabaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaaabaaaaaaaaaaaaaaabaaaaaabaaaaaaaabaaabbaaaabaaaabbaabbaaaaaaaaaaaaaaa"
+ },
+ "drain_seconds": 0.5,
+ "after": {
+  "memory": {
+   "free_mb": 86,
+   "available_mb": 2858,
+   "swap_used_mb": 140
+  },
+  "container_memory": {
+   "hawkxdr-api-1": "583.3MiB",
+   "hawkxdr-investigator-1": "151.5MiB",
+   "hawkxdr-relay-1": "88.15MiB",
+   "hawkxdr-worker-2": "166.3MiB",
+   "hawkxdr-mcp-gateway-1": "111.3MiB",
+   "hawkxdr-alerts-1": "131.3MiB",
+   "hawkxdr-worker-1": "171MiB",
+   "hawkxdr-audit-1": "134.5MiB",
+   "hawkxdr-maintenance-1": "120.3MiB",
+   "hawkxdr-console-1": "13.71MiB",
+   "hawkxdr-postgres-1": "421MiB",
+   "hawkxdr-opa-1": "27.12MiB",
+   "hawkxdr-redis-1": "59.47MiB",
+   "hawkxdr-jaeger-1": "79.48MiB"
+  }
+ },
+ "watch": {
+  "longest_gap_seconds": 1.04,
+  "clock_drift_seconds": 0.0
+ },
+ "on_mains": [
+  true,
+  true
+ ],
+ "seconds": 135
+}

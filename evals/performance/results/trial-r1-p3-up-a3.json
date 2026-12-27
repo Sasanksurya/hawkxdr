@@ -1,0 +1,23 @@
+{
+ "phase": "trial",
+ "round": 1,
+ "position": 3,
+ "case": "up",
+ "intake": false,
+ "attempt": 3,
+ "status": "failed",
+ "reason": "Failed: `docker compose -f /home/shash/projects/hawkxdr/deploy/docker-compose.yml --profile observability` failed: container hawkxdr-grafana-1 is unhealthy",
+ "counted": false,
+ "started_at": "2026-12-26T18:09:02+00:00",
+ "commit": "0f876d1",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "watch": {
+  "longest_gap_seconds": 1.0,
+  "clock_drift_seconds": -0.0
+ },
+ "on_mains": [
+  true,
+  true
+ ],
+ "seconds": 4
+}

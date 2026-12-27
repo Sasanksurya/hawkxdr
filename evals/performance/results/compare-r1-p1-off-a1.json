@@ -1,0 +1,52 @@
+{
+ "phase": "compare",
+ "round": 1,
+ "position": 1,
+ "case": "off",
+ "intake": false,
+ "attempt": 1,
+ "status": "failed",
+ "reason": "stopped",
+ "counted": true,
+ "started_at": "2026-12-26T18:38:52+00:00",
+ "commit": "d0ac8f2",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "before": {
+  "containers_healthy": 14,
+  "services": [
+   "alerts",
+   "api",
+   "audit",
+   "console",
+   "investigator",
+   "jaeger",
+   "maintenance",
+   "mcp-gateway",
+   "opa",
+   "postgres",
+   "redis",
+   "relay",
+   "worker"
+  ],
+  "investigator_provider": "fake",
+  "guard_decision_rows": 162227,
+  "memory": {
+   "free_mb": 239,
+   "available_mb": 2825,
+   "swap_used_mb": 125
+  },
+  "container_memory": {
+   "hawkxdr-worker-1": "172.6MiB"
+  },
+  "load_average": [
+   5.55,
+   7.51,
+   7.29
+  ]
+ },
+ "watch": {
+  "longest_gap_seconds": 1.25,
+  "clock_drift_seconds": -0.0
+ },
+ "seconds": 109
+}
