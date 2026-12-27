@@ -1,0 +1,227 @@
+# Makes a release from a tag such as v0.1.0: the two images on GHCR, and a GitHub Release with the
+# SDK. README, "Making a release", has the steps for the maintainer.
+#
+# What each job may do is as little as it needs. Only `publish-images` may write packages and only
+# `release` may write to the repository; neither checks out or runs this repository's code. Tag and
+# other GitHub values reach a script through `env`, never by being pasted into it.
+#
+# Running it again is safe. An image that was already pushed from the same commit is left alone,
+# one from another commit stops the run, and a release that exists is never changed.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # With this, a failure inside a pipe fails the step too.
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The check needs origin/main and its history.
+          fetch-depth: 0
+      - name: Refuse a tag that does not match the packages or is not on main
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 deploy/release_check.py --tag "$TAG" --notes notes.md
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Refuse a release that already exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          status=$(gh api --include "repos/$REPOSITORY/releases/tags/$TAG" 2>/dev/null |
+            head -n 1 | cut -d ' ' -f 2) || true
+          case "$status" in
+            404) echo "no release for $TAG yet" ;;
+            200) echo "::error::$TAG is already released, and a release is never changed"; exit 1 ;;
+            *) echo "::error::cannot tell whether $TAG is released (answer: $status)"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  sdk:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.check.outputs.commit }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build the wheel and the source archive
+        run: uv build sdk --out-dir dist
+      - name: Install and import each in a clean environment
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          for package in "$PWD"/dist/*.whl "$PWD"/dist/*.tar.gz; do
+            clean=$(mktemp -d)
+            uv venv --quiet --python 3.12 "$clean/venv"
+            uv pip install --quiet --python "$clean/venv" "$package"
+            # -I: nothing from this folder or the environment is importable.
+            (cd "$clean" && venv/bin/python -I -c '
+          import importlib.metadata, os
+          from hawkxdr_sdk import HawkXDRClient, Signer, __file__ as where
+          version = importlib.metadata.version("hawkxdr-sdk")
+          assert version == os.environ["VERSION"], version
+          HawkXDRClient("http://127.0.0.1:1", Signer("key", "id", "secret"))
+          print(version, where)
+          ')
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  # Builds without permission to publish: the builds run other people's code.
+  images:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.check.outputs.commit }}
+      - name: Build the API and console images
+        env:
+          COMMIT: ${{ needs.check.outputs.commit }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          build() {
+            docker build --pull --tag "hawkxdr-$1:release" \
+              --label "org.opencontainers.image.title=hawkxdr-$1" \
+              --label "org.opencontainers.image.source=$SOURCE" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --label "org.opencontainers.image.revision=$COMMIT" \
+              --label "org.opencontainers.image.licenses=Apache-2.0" \
+              "$2"
+          }
+          build api backend
+          build console console
+          docker save hawkxdr-api:release hawkxdr-console:release | gzip -1 > images.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          path: images.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish-images:
+    needs: [check, sdk, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+      - run: docker load --input images.tar.gz
+      - name: Push the images that are not there yet
+        env:
+          ACTOR: ${{ github.actor }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          OWNER: ${{ github.repository_owner }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" |
+            docker login ghcr.io --username "$ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          # Both are looked at before either is pushed.
+          missing=()
+          for name in api console; do
+            image="ghcr.io/${OWNER,,}/hawkxdr-$name:$VERSION"
+            if answer=$(docker pull --quiet "$image" 2>&1); then
+              pushed=$(docker image inspect --format \
+                '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")
+              if [ "$pushed" != "$COMMIT" ]; then
+                echo "::error::$image was already pushed from another commit ($pushed)"
+                exit 1
+              fi
+              echo "$image was already pushed from this commit: left as it is"
+            elif grep -qiE 'not found|manifest unknown|name unknown|denied' <<< "$answer"; then
+              # GHCR answers "denied" for a package that does not exist. If it means that we may
+              # not read it, the push below fails too.
+              docker tag "hawkxdr-$name:release" "$image"
+              missing+=("$image")
+            else
+              echo "::error::cannot tell whether $image exists: $answer"
+              exit 1
+            fi
+          done
+          for image in "${missing[@]}"; do
+            docker push "$image"
+          done
+
+  release:
+    needs: [check, sdk, publish-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk
+          path: dist
+      - name: Create the GitHub Release
+        env:
+          COMMIT: ${{ needs.check.outputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          tagged=$(gh api "repos/$REPOSITORY/commits/tags/$TAG" --jq .sha)
+          if [ "$tagged" != "$COMMIT" ]; then
+            echo "::error::$TAG now names another commit ($tagged) than this run built"
+            exit 1
+          fi
+          # Fails if a release for the tag exists. It stays a draft until both files are attached.
+          gh release create "$TAG" dist/*.whl dist/*.tar.gz --repo "$REPOSITORY" --verify-tag \
+            --title "HawkXDR $TAG" --notes-file notes.md

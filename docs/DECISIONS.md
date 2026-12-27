@@ -705,3 +705,23 @@ scale and reliability (9).
 | **The SDK gets the same fix, inside the transport that `send_events` and the guard share** | A client of its own for the guard; only httpx's timeouts | A call that is cancelled, by the SDK or by the application, then replaces the client for both. At the bound a check answers `timeout`, so no new `client_failure` value. |
 | **The SDK never replaces a client that has the caller's own `transport`** | Replace it too | A second client would share the transport's connections, and closing the first would close them. `aclose()` still closes it, as before. |
 | **`anyio` is a declared dependency of the SDK** | Rely on httpx to bring it | It is imported directly. httpx already needs it, so nothing new is installed. |
+
+
+## Stage 10: the v0.1.0 release
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| **The release starts from a `v1.2.3` tag, and `deploy/release_check.py` refuses it unless the SDK, backend, console and API versions match, the commit is on `origin/main` and the changelog has a dated section** | Checks written in the workflow; take the version from the tag | The maintainer can run the same check before tagging, and it has tests. A version made from the tag would hide a forgotten file. |
+| **Five jobs, each with its own permissions. `publish-images` (`packages: write`) and `release` (`contents: write`) check out no code; the images are built in a job that may only read** | One job; build and push together | The builds run third-party code. A job that can publish then runs only `docker`, `gh` and the download action. |
+| **GitHub values reach scripts through `env`** (tested) | `${{ }}` inside `run` | A tag name is chosen by whoever pushes it, and would be read as shell code. |
+| **Before a push, the image's `revision` label is compared: same commit, leave it; another commit, stop; no clear answer, stop** | Always push; skip if the tag exists | A re-run must finish a half-done release without changing what people may have pulled. |
+| **An existing release stops the run at the start, and `gh release create` refuses it again at the end** | Upload with `--clobber`; edit the release | A published release is never changed. `gh` keeps it a draft until the files are attached, so an interrupted run leaves no half release in public. |
+| **The tag is looked up again just before the release is made** | Trust the start of the run | A re-run of an old run could otherwise attach old files to a tag that has moved. |
+| **Plain `docker` and `gh`; four actions, pinned by commit** | Docker's login, build and push actions | As in the security workflow: less third-party code next to a write token. |
+| **`linux/amd64` only, tag `0.1.0`, no `latest`** | Several platforms; a moving tag | Nothing else has been run. A moving tag invites unplanned upgrades. |
+| **Compose still builds from source** | Use the published images | It would change how the product starts. The policies, database roles and Compose file are in the repository anyway. |
+| **No PyPI** (decided by the owner) | Publish there | The wheel and source archive are on the GitHub Release. |
+| **The workflow does not check that CI passed** | Ask the checks API | One more permission and more to go wrong. The maintainer steps in the README say to wait for green. |
+| **Tag protection is a repository setting, written down as steps for the owner** | Rely on the check in the workflow | That check is part of the tagged commit, so whoever can push a tag can remove it. |
+| **`sdk/LICENSE` is a copy** | A link to the file above it | The licence has to be inside the wheel and the source archive, and packaging tools read only the SDK's own folder. |
+| **The scripts inside `release.yml` are tested with stand-ins for `docker` and `gh`** | Only a lint; a trial tag | The workflow runs on nothing but a real tag, and re-running safely is what must not fail. The stand-ins cannot show how GHCR or GitHub answer. |

@@ -3,10 +3,12 @@
 Open-source, multi-tenant security platform for AI apps and AI agents.
 **AI investigates, policy blocks, a human approves, the system acts and proves it worked.**
 
-Built stage by stage in public. Stages 1 to 8 are done: intake, guard, incidents, AI investigator,
-human approvals, executor, audit chain, retention, operator console, an attack simulator and
-security scanning. Scale testing and packaging come next. See [docs/PROGRESS.md](docs/PROGRESS.md)
-for what is done and what is open, and [docs/DECISIONS.md](docs/DECISIONS.md) for why.
+**Status: early (v0.1.0).** You run it yourself with Docker Compose. It has only been run on one
+development machine, it is not deployed anywhere, and it is not ready for production.
+[CHANGELOG.md](CHANGELOG.md) says what is in it and its known limits.
+
+[Quick start](#quick-start) · [Documentation](#documentation) · [Future work](#future-work) ·
+[Making a release](#making-a-release)
 
 ## How it works
 
@@ -28,9 +30,11 @@ flowchart LR
 
 - **Every tenant is isolated** with forced row-level security. Cross-tenant attacks are part of
   the red team.
-- **Policy fails closed.** The guard blocks before the model sees an instruction or a secret.
+- **Policy fails closed**, unless an organization chooses otherwise. The guard is asked before the
+  model sees a text; what its rules miss is listed in the red-team results.
 - **The model only advises.** Code rules limit its choices, and a person approves every action.
-- **Every action is checked after it runs**, and recorded in a tamper-evident audit chain.
+- **Every action is checked after it runs**, and recorded in a hash chain. What that chain proves,
+  and what it does not, is in [docs/AUDIT.md](docs/AUDIT.md).
 
 ## Measured, not claimed
 
@@ -42,69 +46,160 @@ and not an independent test. Method and every gap are in [docs/REDTEAM.md](docs/
 | Attack scenarios (seeded, repeatable) | 82: 57 blocked (70%), 67 blocked or noticed (82%) |
 | Cross-tenant, approval abuse, SSRF | 17 of 17, 7 of 7, 4 of 4 blocked |
 | Known gaps | 9 still open and listed, 6 accepted design limits |
+| Guard speed | The target, a p99 of 50 ms, is **not met** ([docs/EVALS.md](docs/EVALS.md)) |
 | Ordinary traffic | 0 of 80 wrongly blocked, 4 of 80 flagged |
-| Tests | 1,868 backend, 89 console, 61 stack checks (`make gate`), 2 of them only when the metrics profile runs |
+| Tests | 1,888 backend, 89 console, 61 stack checks (`make gate`), 2 of them only when the metrics profile runs |
 
 The AI investigator is measured too: on 50 clean cases its final action was acceptable 76% of the
 time, about the same as always escalating (72%). The code rules around the model matter more than
 the model. See [docs/EVALS.md](docs/EVALS.md).
 
-## Requirements
+## Quick start
 
-Docker with Compose, [uv](https://docs.astral.sh/uv/), and make. uv installs Python 3.12.
+From a clean clone to a blocked tool call and an incident on screen. Run every step in the same
+terminal (bash or zsh), from the repository's folder.
 
-## Run locally
+**You need** git, Docker with Compose, make, curl, openssl and
+[uv](https://docs.astral.sh/uv/), which installs Python 3.12 itself. The ports 8000, 8080, 8100
+and 16686 must be free on 127.0.0.1.
+
+**1. Clone.**
 
 ```bash
-cp .env.example deploy/.env   # then fill in the Compose passwords and HAWKXDR_MASTER_KEY
+git clone https://github.com/Sasanksurya/hawkxdr.git
+cd hawkxdr
+```
+
+**2. Make the passwords and keys.** This writes eight random values to `deploy/.env`, which git
+ignores. If the file exists already, it refuses to replace it.
+
+```bash
+(
+  set -o noclobber
+  umask 077
+  for name in POSTGRES_PASSWORD HAWKXDR_OWNER_PASSWORD HAWKXDR_APP_PASSWORD \
+    HAWKXDR_RELAY_PASSWORD HAWKXDR_AUDIT_PASSWORD HAWKXDR_RETENTION_PASSWORD \
+    AUDIT_ANCHOR_KEY HAWKXDR_MASTER_KEY; do
+    echo "$name=$(openssl rand -hex 32)"
+  done > deploy/.env
+)
+```
+
+Keep a copy of `HAWKXDR_MASTER_KEY`: stored secrets cannot be read without it. Every other setting
+has a default; [.env.example](.env.example) lists the names.
+
+**3. Build and start.** The first build downloads the images and packages; it can take several
+minutes. The last command waits until the API answers `"status":"ready"`. Until then it prints a
+few `connection reset` lines, which are harmless.
+
+```bash
 make up
-curl http://127.0.0.1:8000/readyz
+curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/readyz
 ```
 
-The database roles and passwords are created when the Postgres volume is first
-initialised. To change a password later, alter the role or remove the volume.
-
-Jaeger, the local trace viewer, is at http://127.0.0.1:16686.
-
-**Upgrading a volume created before stage 1c:** set `HAWKXDR_RELAY_PASSWORD` in
-`deploy/.env`, then run `make roles` before `make up`.
-
-**Upgrading a volume created before stage 6c:** set `HAWKXDR_AUDIT_PASSWORD` and `AUDIT_ANCHOR_KEY`
-(`openssl rand -hex 32`, not the master key) in `deploy/.env`, then run `make roles` before
-`make up`. Compose will not start without them. See `docs/AUDIT.md`.
-
-**Upgrading a volume created before stage 6d:** set `HAWKXDR_RETENTION_PASSWORD` in
-`deploy/.env`, then run `make roles` before `make up`. Compose will not start without it.
-Nothing is deleted until you set a retention period; see `docs/RETENTION.md`.
-
-`make migrate` applies migrations and creates the next three monthly `events` partitions.
-The `maintenance` service keeps them ahead, at start-up and daily. Kubernetes will use a
-CronJob running `hawkxdr-admin ensure-partitions` instead (stage 9).
-
-`HAWKXDR_MASTER_KEY` is 64 hex characters (`openssl rand -hex 32`). It encrypts signing
-secrets: back it up, because without it they cannot be used.
-
-## Manage tenants
+**4. Make an organization, an application and its keys.** Each admin command takes a few seconds,
+and prints a `LangChainPendingDeprecationWarning` that you can ignore.
 
 ```bash
-docker compose -f deploy/docker-compose.yml run --rm api hawkxdr-admin --help
+admin() { docker compose -f deploy/docker-compose.yml exec -T api hawkxdr-admin "$@"; }
+
+org=$(admin create-org "Example" | sed 's/^org_id: //')
+app=$(admin create-app --org-id "$org" "Example app" | sed 's/^app_id: //')
+key=$(admin issue-api-key --org-id "$org" --app-id "$app" --name quick-start \
+  --scope events:write --scope guard:check)
+secret=$(admin issue-signing-secret --org-id "$org" --app-id "$app")
+
+export HAWKXDR_API_KEY=$(echo "$key" | sed -n 's/^api_key: //p')
+export HAWKXDR_KEY_ID=$(echo "$secret" | sed -n 's/^key_id: //p')
+export HAWKXDR_SIGNING_SECRET=$(echo "$secret" | sed -n 's/^signing_secret: //p')
 ```
 
-Commands: `create-org`, `create-app`, `issue-api-key`, `rotate-api-key`, `revoke-api-key`,
-`issue-signing-secret`, `rotate-signing-secret`, `revoke-signing-secret`, `ensure-partitions`,
-`dlq-list`, `dlq-replay`, `dlq-purge`.
-A raw API key or signing secret is printed once. API keys are stored hashed, signing
-secrets encrypted.
-
-## Send events
-
-`POST /v1/events` needs an API key with the `events:write` scope (`--scope events:write`)
-and a signing secret. The request format is in `http://127.0.0.1:8000/docs`; `sdk/` holds
-the Python client. With `HAWKXDR_API_KEY`, `HAWKXDR_KEY_ID` and `HAWKXDR_SIGNING_SECRET` set:
+**5. Send an event and ask the guard.** The prompt is allowed; the tool call, which reads
+`../../etc/passwd`, is blocked. The very first check after a start can be too slow: it then says
+`no decision from the server: timeout` and blocks, because the example fails closed. Run it again.
 
 ```bash
 uv run --no-project --python 3.12 --with ./sdk python examples/send_event.py
+uv run --no-project --python 3.12 --with ./sdk python examples/guard_check.py
 ```
+
+**6. Cause an incident.** The first line switches the AI investigator on for this organization.
+Unless you configured a model provider, it is the built-in `fake` one, which calls no model. Then
+five failed logins open one incident, `brute_force_login`. If the list is empty, run the last line
+again: it can take a few seconds.
+
+```bash
+admin investigator-set --org-id "$org" --actor me --enable
+uv run --no-project --python 3.12 --with ./sdk python examples/failed_login.py
+admin incidents-list --org-id "$org"
+```
+
+**7. Look at it in the console.** Open <http://127.0.0.1:8080> and sign in with the
+`operator_token` that this prints. It works for 8 hours.
+
+```bash
+operator=$(admin operator-add --org-id "$org" --name me --role approver --actor me |
+  sed 's/^operator_id: //')
+admin operator-token-issue --org-id "$org" --operator-id "$operator" --actor me
+```
+
+**Stop it** with `make down`, which keeps the data. To delete the data as well, for good:
+`docker compose -f deploy/docker-compose.yml down --volumes`.
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | services, code, data flow, tenant isolation, limits |
+| [sdk/README](sdk/README.md) | the Python client |
+| [ALERTS](docs/ALERTS.md) | Slack and signed webhooks |
+| [MCP_GATEWAY](docs/MCP_GATEWAY.md) | agent tokens, tool approval, what is checked on each call |
+| [INVESTIGATOR](docs/INVESTIGATOR.md) | the AI investigator, model providers, budgets |
+| [APPROVALS](docs/APPROVALS.md) | operators, approval, execution, verification |
+| [CONSOLE](docs/CONSOLE.md) | the operator console |
+| [AUDIT](docs/AUDIT.md) | the hash chain, anchors, and what they do not prove |
+| [RETENTION](docs/RETENTION.md) | deleting old data |
+| [OBSERVABILITY](docs/OBSERVABILITY.md) | metrics and the Grafana dashboard |
+| [EVALS](docs/EVALS.md) | every measurement: guard rules and speed, masking, the investigator |
+| [REDTEAM](docs/REDTEAM.md) | the attack simulator, its results and the known gaps |
+| [THREAT_MODEL](docs/THREAT_MODEL.md) | threats, what stops each, what is left |
+| [SECURITY_SCANNING](docs/SECURITY_SCANNING.md) | the scans in CI and `make security` |
+| [SECURITY](SECURITY.md) | reporting a vulnerability |
+| [PROGRESS](docs/PROGRESS.md) | what is done, and every open point |
+| [DECISIONS](docs/DECISIONS.md) | why it is built this way |
+| [CHANGELOG](CHANGELOG.md) | releases and known limits |
+
+## Operating it
+
+The database roles and passwords are created when the Postgres volume is first initialised. To
+change a password later, alter the role or remove the volume.
+
+`make migrate` applies migrations and creates the next three monthly `events` partitions.
+The `maintenance` service keeps them ahead, at start-up and daily.
+
+**Upgrading an older volume.** If it was made before one of these stages, set the variables in
+`deploy/.env` and run `make roles` before `make up`. Compose will not start without them.
+
+| Volume from before | Set |
+|---|---|
+| stage 1c | `HAWKXDR_RELAY_PASSWORD` |
+| stage 6c | `HAWKXDR_AUDIT_PASSWORD`, and `AUDIT_ANCHOR_KEY` (`openssl rand -hex 32`, not the master key) |
+| stage 6d | `HAWKXDR_RETENTION_PASSWORD` |
+
+The admin CLI runs in the `api` container. This lists its commands:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec api hawkxdr-admin --help
+```
+
+Where this page writes `hawkxdr-admin ...`, run it that way. A raw key, secret or token is printed
+once. API keys are stored hashed, signing secrets encrypted.
+
+## Send events
+
+`POST /v1/events` needs an API key with the `events:write` scope and a signing secret. The request
+format is at <http://127.0.0.1:8000/docs>; [sdk/](sdk/README.md) is the Python client, and
+`examples/send_event.py` a complete example.
 
 ### Failed logins
 
@@ -180,6 +275,8 @@ hawkxdr-admin guard-settings-set --org-id <org> --actor <your name> --dry-run
 | `password_spraying` | 15 different accounts of one application with a failed login within 5 minutes (`PASSWORD_SPRAYING_THRESHOLD`, `PASSWORD_SPRAYING_WINDOW_SECONDS`) | high |
 | `repeated_guard_blocks` | 5 blocked checks by one actor or session within 10 minutes | medium |
 | `critical_single_match` | one check matches a leaked provider key, private key or connection string, or an event holds one in an attribute | critical |
+| `mcp_rug_pull` | an approved MCP tool's description or schema changed at its server | critical |
+| `repeated_gateway_denials` | 5 denied tool calls by one agent token or application within 10 minutes | medium |
 
 Later items join the incident until the rule's window passes with none (1 hour for critical
 matches) or someone resolves it. Statuses go `open` → `acknowledged` → `resolved`, or `open` →
@@ -233,11 +330,10 @@ pseudonyms. Setup, the payload and a receiver that verifies signatures are in
 
 ## Tracing
 
-The API, relay and workers export OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
-Compose sends them to Jaeger; `OTEL_SDK_DISABLED=true` turns tracing off, and
-`OTEL_TRACES_SAMPLER` with `OTEL_TRACES_SAMPLER_ARG` (for example
-`parentbased_traceidratio` and `0.1`) samples. One request is one trace, with a branch per
-event. The API returns its ID in `X-HawkXDR-Trace-Id`, and JSON logs carry `trace_id` and
+Every backend service exports OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+Compose sends them to Jaeger, at <http://127.0.0.1:16686>. `OTEL_SDK_DISABLED=true` turns tracing
+off, and `OTEL_TRACES_SAMPLER` with `OTEL_TRACES_SAMPLER_ARG` (for example
+`parentbased_traceidratio` and `0.1`) samples. One request is one trace, with a branch per event. The API returns its ID in `X-HawkXDR-Trace-Id`, and JSON logs carry `trace_id` and
 `span_id`. Spans hold identifiers and outcomes, never event data, SQL or credentials.
 
 ## Metrics
@@ -254,14 +350,12 @@ make up && make gate
 make bench-guard   # guard latency against the running stack, written to docs/EVALS.md
 ```
 
-`make gate` checks the running stack and prints PASS or FAIL per check, exiting non-zero on
-any failure: two healthy workers; a signed event accepted, stored and processed once, with a
-connected trace in Jaeger; tampered, replayed and expired requests refused with 401; one
-tenant unable to read another's rows; a repeated `event_id` stored once; and the guard
-allowing, blocking, failing closed and applying one tenant's dry run; and five failed logins
-making one incident with masked evidence. Two checks of the metrics profile are skipped unless
-it is running. Each run leaves
-two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace sampling.
+`make gate` checks the running stack from end to end: intake, tenant isolation, the guard,
+incidents and alerts, the MCP gateway, the investigator, approvals, execution, the audit chain,
+retention, the console and a few red-team attacks. It prints PASS or FAIL for each check and exits
+non-zero on any failure. Two checks of the metrics profile are skipped unless it is running. It
+restarts some services on the way, needs full trace sampling, and leaves its test organizations
+behind.
 
 ## Develop
 
@@ -269,7 +363,70 @@ two tenants named `gate-A-…` and `gate-B-…` behind. It needs full trace samp
 make lint typecheck test   # tests start real Postgres and Redis containers
 make fmt
 uv run --directory backend pre-commit install
+make console-check         # the console; needs Node 22
+make security              # the scans that CI runs
 ```
+
+## Future work
+
+None of this is built:
+
+- PgBouncer in the Compose stack, and a chaos test that stops services under load.
+- Kubernetes manifests.
+- Four more fixes for the guard's speed, listed in [ARCHITECTURE](docs/ARCHITECTURE.md#future-work).
+  One of them is not approved, because it would delay detection.
+
+## Making a release
+
+For the maintainer. A tag such as `v0.1.0` starts `.github/workflows/release.yml`. It builds the API
+and console images and pushes them to GHCR, then creates a GitHub Release with the SDK's wheel and
+source archive and the text from the changelog. Nothing goes to PyPI.
+
+**Once, before the first release: protect the tags.** The workflow refuses a tag that is not on
+`main`, but that check is in the tagged commit itself. Anyone with write access could tag a commit
+with the check taken out. Only a rule in the repository stops that:
+
+1. On GitHub, open **Settings → Rules → Rulesets → New ruleset → New tag ruleset**.
+2. Name it `release tags` and set **Enforcement status** to **Active**.
+3. Under **Bypass list**, add **Repository admin** and nobody else.
+4. Under **Target tags**, choose **Add target → Include by pattern** and enter `v*`.
+5. Tick **Restrict creations**, **Restrict updates**, **Restrict deletions** and **Block force
+   pushes**, then **Create**.
+
+**For each release:**
+
+1. On a branch, set the new version in `sdk/pyproject.toml`, `backend/pyproject.toml` (then
+   `uv lock --directory backend`), `console/package.json` (then `npm install --package-lock-only`
+   in `console/`) and `backend/src/hawkxdr/api/app.py`. Add a dated section to `CHANGELOG.md`. Merge
+   it to `main`.
+2. **Wait for green CI before tagging.** The release workflow does not look at CI. Both **CI** and
+   **Security** must say `success` for this exact commit:
+
+   ```bash
+   git switch main && git pull --ff-only
+   gh run list --commit "$(git rev-parse HEAD)"
+   ```
+
+3. Ask the same check the workflow uses. It prints `v0.1.0 may be released`, or why not:
+
+   ```bash
+   python3 deploy/release_check.py --tag v0.1.0
+   ```
+
+4. Tag that commit and push only the tag:
+
+   ```bash
+   git tag -a v0.1.0 -m "HawkXDR v0.1.0"
+   git push origin v0.1.0
+   ```
+
+5. Follow it under **Actions → Release**. After the first release, look at the two packages on your
+   profile's **Packages** tab: if GitHub made them private, change that in each package's settings.
+
+**If it fails,** press **Re-run failed jobs**. That is safe: images already pushed from this commit
+are left alone, and a release that exists is never changed. Do not move the tag. If the fix needs a
+new commit, release the next version instead (`v0.1.1`): the workflow refuses to replace an image
+that was pushed from another commit.
 
 ## License
 
