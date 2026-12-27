@@ -1,0 +1,198 @@
+{
+ "phase": "trial",
+ "round": 1,
+ "position": 2,
+ "case": "down",
+ "intake": false,
+ "attempt": 2,
+ "status": "ok",
+ "reason": "",
+ "counted": false,
+ "started_at": "2026-12-26T18:06:54+00:00",
+ "commit": "0f876d1",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "before": {
+  "containers_healthy": 14,
+  "services": [
+   "alerts",
+   "api",
+   "audit",
+   "console",
+   "investigator",
+   "jaeger",
+   "maintenance",
+   "mcp-gateway",
+   "opa",
+   "postgres",
+   "redis",
+   "relay",
+   "worker"
+  ],
+  "investigator_provider": "fake",
+  "guard_decision_rows": 144307,
+  "memory": {
+   "free_mb": 186,
+   "available_mb": 2912,
+   "swap_used_mb": 80
+  },
+  "container_memory": {
+   "hawkxdr-relay-1": "84.11MiB",
+   "hawkxdr-worker-1": "171.5MiB",
+   "hawkxdr-investigator-1": "145MiB",
+   "hawkxdr-alerts-1": "132.8MiB",
+   "hawkxdr-worker-2": "171.1MiB",
+   "hawkxdr-api-1": "563.6MiB",
+   "hawkxdr-mcp-gateway-1": "111.5MiB",
+   "hawkxdr-audit-1": "160.3MiB",
+   "hawkxdr-maintenance-1": "158.3MiB",
+   "hawkxdr-console-1": "13.73MiB",
+   "hawkxdr-postgres-1": "141.3MiB",
+   "hawkxdr-opa-1": "13.84MiB",
+   "hawkxdr-redis-1": "51.38MiB",
+   "hawkxdr-jaeger-1": "28.26MiB"
+  },
+  "load_average": [
+   3.96,
+   3.81,
+   2.49
+  ]
+ },
+ "burst": {
+  "checks": 48,
+  "errors": 0,
+  "engine_errors": 31,
+  "normal_blocked": 31,
+  "ms": {
+   "p50": 984.4,
+   "max": 1556.6
+  }
+ },
+ "load": {
+  "warmup": 60,
+  "requests": 200,
+  "concurrency": 10,
+  "single": 30
+ },
+ "concurrency_10": {
+  "checks": 200,
+  "errors": 0,
+  "engine_errors": 4,
+  "normal_blocked_by_engine": 3,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 39,
+   "allow": 130,
+   "block": 31
+  },
+  "seconds": 4.007,
+  "per_second": 49.91,
+  "ms": {
+   "p50": 169.69,
+   "p90": 315.1,
+   "p95": 401.91,
+   "p99": 669.49,
+   "max": 773.18
+  },
+  "answers": "aaaaaaaaaaaaaaaaabaaababaaabaabaabaaaaaaaaaaaaebaaaeaabaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaaaaeabaaeaaaaaaaaaaaaaaaaaaaaaabbbabaababbaaaaaabaaaabaaaaaaaaaaaababaaaaaaaaaaaaaaaaaaababaaaaabaababa"
+ },
+ "concurrency_1": {
+  "checks": 30,
+  "errors": 0,
+  "engine_errors": 0,
+  "normal_blocked_by_engine": 0,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 5,
+   "allow": 22,
+   "block": 3
+  },
+  "seconds": 1.307,
+  "per_second": 22.96,
+  "ms": {
+   "p50": 37.86,
+   "p90": 54.1,
+   "p95": 70.23,
+   "p99": 175.98,
+   "max": 175.98
+  },
+  "answers": "aaaaaaaaaaaaaaaaaaaaaabaaaabba"
+ },
+ "queued_after": 0,
+ "drain_seconds": 0.8,
+ "spans_ms": {
+  "INSERT": {
+   "count": 560,
+   "p50": 6.92,
+   "p95": 33.06,
+   "p99": 80.96,
+   "max": 95.42
+  },
+  "POST /v1/guard/check": {
+   "count": 280,
+   "p50": 131.32,
+   "p95": 347.22,
+   "p99": 662.38,
+   "max": 763.4
+  },
+  "SELECT": {
+   "count": 1128,
+   "p50": 5.0,
+   "p95": 28.42,
+   "p99": 54.73,
+   "max": 167.89
+  },
+  "SET": {
+   "count": 280,
+   "p50": 8.91,
+   "p95": 35.9,
+   "p99": 97.98,
+   "max": 142.12
+  },
+  "guard.check": {
+   "count": 280,
+   "p50": 69.85,
+   "p95": 186.4,
+   "p99": 321.35,
+   "max": 404.31
+  },
+  "guard.opa": {
+   "count": 280,
+   "p50": 14.66,
+   "p95": 60.37,
+   "p99": 113.13,
+   "max": 116.09
+  }
+ },
+ "after": {
+  "memory": {
+   "free_mb": 91,
+   "available_mb": 2736,
+   "swap_used_mb": 76
+  },
+  "container_memory": {
+   "hawkxdr-relay-1": "85.8MiB",
+   "hawkxdr-worker-1": "176.4MiB",
+   "hawkxdr-investigator-1": "150MiB",
+   "hawkxdr-alerts-1": "136.2MiB",
+   "hawkxdr-worker-2": "176.3MiB",
+   "hawkxdr-api-1": "590.4MiB",
+   "hawkxdr-mcp-gateway-1": "112.5MiB",
+   "hawkxdr-audit-1": "160.3MiB",
+   "hawkxdr-maintenance-1": "158.3MiB",
+   "hawkxdr-console-1": "13.83MiB",
+   "hawkxdr-postgres-1": "212.2MiB",
+   "hawkxdr-opa-1": "30.93MiB",
+   "hawkxdr-redis-1": "51.58MiB",
+   "hawkxdr-jaeger-1": "81.01MiB"
+  }
+ },
+ "watch": {
+  "longest_gap_seconds": 2.05,
+  "clock_drift_seconds": -0.0
+ },
+ "on_mains": [
+  true,
+  true
+ ],
+ "seconds": 112
+}

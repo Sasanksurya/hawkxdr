@@ -1,0 +1,198 @@
+{
+ "phase": "compare",
+ "round": 3,
+ "position": 3,
+ "case": "off",
+ "intake": false,
+ "attempt": 1,
+ "status": "ok",
+ "reason": "",
+ "counted": true,
+ "started_at": "2026-12-27T04:58:07+00:00",
+ "commit": "d0ac8f2",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "before": {
+  "containers_healthy": 14,
+  "services": [
+   "alerts",
+   "api",
+   "audit",
+   "console",
+   "investigator",
+   "jaeger",
+   "maintenance",
+   "mcp-gateway",
+   "opa",
+   "postgres",
+   "redis",
+   "relay",
+   "worker"
+  ],
+  "investigator_provider": "fake",
+  "guard_decision_rows": 214033,
+  "memory": {
+   "free_mb": 247,
+   "available_mb": 2738,
+   "swap_used_mb": 29
+  },
+  "container_memory": {
+   "hawkxdr-worker-1": "176.3MiB",
+   "hawkxdr-alerts-1": "149.2MiB",
+   "hawkxdr-relay-1": "86.89MiB",
+   "hawkxdr-mcp-gateway-1": "111.8MiB",
+   "hawkxdr-api-1": "547.4MiB",
+   "hawkxdr-investigator-1": "145.6MiB",
+   "hawkxdr-worker-2": "171.9MiB",
+   "hawkxdr-audit-1": "169MiB",
+   "hawkxdr-maintenance-1": "161.4MiB",
+   "hawkxdr-console-1": "28.57MiB",
+   "hawkxdr-postgres-1": "264.8MiB",
+   "hawkxdr-opa-1": "12.27MiB",
+   "hawkxdr-redis-1": "57.08MiB",
+   "hawkxdr-jaeger-1": "17.64MiB"
+  },
+  "load_average": [
+   5.64,
+   8.21,
+   7.93
+  ]
+ },
+ "burst": {
+  "checks": 48,
+  "errors": 0,
+  "engine_errors": 34,
+  "normal_blocked": 34,
+  "ms": {
+   "p50": 800.3,
+   "max": 1483.9
+  }
+ },
+ "load": {
+  "warmup": 200,
+  "requests": 5000,
+  "concurrency": 10,
+  "single": 500
+ },
+ "concurrency_10": {
+  "checks": 5000,
+  "errors": 0,
+  "engine_errors": 27,
+  "normal_blocked_by_engine": 24,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 990,
+   "allow": 3394,
+   "block": 616
+  },
+  "seconds": 89.5,
+  "per_second": 55.87,
+  "ms": {
+   "p50": 180.24,
+   "p90": 293.56,
+   "p95": 336.59,
+   "p99": 499.04,
+   "max": 1841.36
+  },
+  "answers": "aaaaabaaaabaaaaaaaaaaaababaaaaeaaaaaaaaaaaaaababaaaaabaababaaaaaaaaaaaaaaaaaaaaaaabaaaabbaaaaaaaaaabaabbaaaaaabaaaaabbaaaaaabaaaabaaaaaaaaaaaaaaaaaeeaaabaaaaaaabaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabababaaaaaaabaaaaaaaaabaaaaaaaaaabaaaaabaaaaaaabaaaaaaaabaaaaabaaaaaaaaabaaaaabaaaabaaaaaaaaaaaaaaaaaaaaabaaaabaaaaabaaaaaabbaaaaaaaaaaaaaaaaaaaaaabaabaaaaaaabaaaaaaaaaabbbaababaaaaaaaaaaaaaaaaababaabaabaaaaaaabaaaaababbbaaaaaaaaaaaaaaaaaaaabababaababaaaaaabaaaabbbaababaaababaaaaaaaaaaaaaabbaaaaaaaaaaaaaaabaaabaabaaaaaaabaaabaaabaaaaaaaaaaabaabaaaaaaaaaaaaaaabaaaeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaabaaaaaaaabaaabaaaaaaaabaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaabaaaaaaabaaaaaaaaaaaaaaaaaaeabaaaababaaaabaabaaaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaaeaebabaaaaaaaaaaaaaaaaaaaaaabaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaaaaaaaaababaaaaaaaaaaabaaaaaaaaaaaaabaaabaaaaaaabaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaabbaaaaaaaaaaabaaaaabaaaabaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaabaaaaaaaabaaaaaaaaaabaabbaabaaaaaaaaabaaaaaaabaaaaaaaaaaaaabaaaaabaaaaaaaaaaaaaaaaaaabaaaaababbaaaaaaaababaaaaaaaaaaaaaaabaaabaaeeaeaaaabaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaababaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaabaaaaabbaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaabaaaaabaaaaaaaabaaaaaaaaaaaabaaaaaaabaaaaaaaabaaabaaaaaaaaabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaabeaabaaaabaaabaaaaaaaabaaaaaaaabaabaaaaaaaaaaaaaaaabaaaaaaaaaaaaaabaaaaeeeaaaaaaaaaaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaabbbbabaaaaaaaabbabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaabaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaababaaaaabaaaaaaaaaaaaabaaaaabaaabaaabaaaaabaaaaaaaababaaaaaaaaaaaaaaaaaabaaaaaaaaaabbaaaaaaaaaaaabaabaabaaaaabaaaaabaaaababaaaaaaaabaaaaaaaaaaaaaaaaabaaaabaaaaaabaaabaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaabbaaaabaabaaaaababaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaabaaaaaeaaaabbaaaaababaaaaaabaaaaaaaaaaaaaaaabbaaaaaaaaaababaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaaaaaabaaaaaaaababaaaaabaaaaaabaaaaaaaaaaaaaaaaabaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaabaaabaaaabaaaaaaaabaaaabaaaaaaaaaaaaaabaabaaaabbaaaaabaaabaaaabaaaaaaaabaaaaaaabbbaaabaabaabbaabbaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaabaaaaaabaaaaaaaaaaaabaaaaaababaaaaabaabaaaabaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaababaaaaaaaaaaaaaaaaaaabaabaabaaabaaaaaaaabbaaaaaabaaaaaaabaaaaabaaaaaaabaaaaaaabaaabbaaabaaaaaaaaaabbbaaaaaaaaabababaaaabaaaaaaabbabaaaaaaaaaaaaaaabaaaaaaaaaabaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaeeeebaaaaaaabaaaaaabaaaaaaaaaaaaaaabaaaaaabaaaaaaaabaaabbaaaabaaaabbaabbaaaaaaaaaaaaaaaaaaaaeaaaeaaaaaaabaaaaaaaaabaaaabaaaaabaaaaaaaaaaaabaaaaabaaaaaaaabaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaabaabaaaaaaabaaaaaabaaaaaaaabaabaaaaaaaaabaaaaaaaaaaaaaaaabbaaaaaaaaaaaaaaaaaaaabbabaaaaaabbbaaabaaabaaaaaabaaaaaaabaaaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaababaaaaabaaaaaaaaaaaaaabaaaaaeabaaaaaaaaaaabaaaaaaaaaaaaabbaaaabaaaaaaaaaaaaabaabaaaaabaabaaaaaaaababaaaaaaaaaaaabbaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaabbaaaabaaaabaaaaabaabbababbaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaabaaaabaaaaaaaaaaaaaababaaaaabaaabbbaaaaaaaaaabaaaaaaaaaaabaaaaaaaaabbaaaaaaaaaaaaaaaaaaababaaaaaabaaaaaaaaaaaaababaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaabaaaabbbaaaaaaaabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaeaeaaabaaaabaababaaaaaaaaabaaaaaaaaaaaaaaaaaabaaaaaaaabaaaaaaaaaaaaaaaabaabaaaaaaaaaaabaaaaaaaaaaaaaaaabaaaaaaaaaaaaabaaaabbabaaaabaaaabaaaaabaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaabaaaabaaaaaaabaaaaaabaabaaaaaaaaaaabaaaaaaabbabaaabaaaababaaaaabaaaaaaaaaaabaaabaaaaaaaaaaaaabaaaaabaaaaaaaabaaabaaaaaaabaaabaaabaaaaaaababaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaabaaaaaaaaaaaaaaaaaaabbaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaabaaaaaaaaababaaaaaaaaaaaaaaaaaaaababaaaaaabaabaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaabaaaabaaabaaaaaaabaaaaaabaaaaaaaaabaaaaababaabaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaabbaaababaaaabaaaaaaaaaaaabaaaaaabaaaaaabaaaabaaaabaaaabbaaaaaaaabaaaaaaaaabaaaaaaaaaababbbaaababaabbaaaaabaaaabaabaaaaaaaabaaaaaabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaabbaaaabbaaaabaaaaaaaaaaaaaaaaabbaaaabaaaabaababeaaaaaaaaaaaaaaaaaabaabaabaaaaaaaaaaaabaabaabaaaaaaaaabbaabaabaabaaaaaaaaaaabaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaabbaaaaaaabaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaabaaabaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaabaabbaababaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaabbaaaabaaaaaaaaaaaaaaaabaaaaaaabaaaaaaaaaaaaaaaaabaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaabaaaabbaaaaaaaaaaaabbaaaaaaaaaaaaaaabaabaaaabaaaaabaabaaaaaaabbaaaaaaaaaabaaaaaaaaaaaaaaaaaabaaabaaaaaaaaaaaeeaaaaaaaaaabaaaaaaaaaabaabbaaaaaaaaaaaaaaaaaabaaaaaabaaaaaaaaaaaaabaaaaaabaaaaaabaaaaaaabaaaaabaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaabaaaabaaaaaaaaaaaaaabaaabaaaaaaaaaaabaaabaaaaabaaaaabaaaaaaaaaaaaaaaabaaaaabbaaaaaaaabaaaaaaaaaaaaaababaabbaaaaaabaaaaaaaabaaaaaaa"
+ },
+ "concurrency_1": {
+  "checks": 500,
+  "errors": 0,
+  "engine_errors": 0,
+  "normal_blocked_by_engine": 0,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 101,
+   "allow": 347,
+   "block": 52
+  },
+  "seconds": 12.328,
+  "per_second": 40.56,
+  "ms": {
+   "p50": 22.3,
+   "p90": 32.25,
+   "p95": 38.96,
+   "p99": 51.45,
+   "max": 93.29
+  },
+  "answers": "aaaaaaabaabaaaaaaaaaaaaaaaaaaaaaaabaaaabaaaaabaaaaaaaaaaaaaaaaabaabaaaaaaaaabaaaaaaaaaaaaaabaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaabaaaabaaaaaaabaaaaaaaaaababaaaaaaaaaabaaaaaaabaaaabaaaaaaaaaaaaaaaaababaaaabaaaaaaaaaaaaaaaaaabaaaaaababaaaaaaaaaaabbaaaaaaaaaaaaabaaabaaabaabaaaaaaabaaaaaaaaaabaaabaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaababaaabaaaabaaaaaaaaaababbaaaaaaaaaaaaabaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaabbabaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaabaaaabaaaaaaaa"
+ },
+ "queued_after": 0,
+ "drain_seconds": 0.6,
+ "spans_ms": {
+  "INSERT": {
+   "count": 1000,
+   "p50": 7.05,
+   "p95": 20.9,
+   "p99": 34.6,
+   "max": 145.75
+  },
+  "POST /v1/guard/check": {
+   "count": 500,
+   "p50": 155.89,
+   "p95": 266.5,
+   "p99": 306.23,
+   "max": 375.43
+  },
+  "SELECT": {
+   "count": 2006,
+   "p50": 6.95,
+   "p95": 20.1,
+   "p99": 34.19,
+   "max": 148.18
+  },
+  "SET": {
+   "count": 500,
+   "p50": 6.8,
+   "p95": 16.59,
+   "p99": 21.8,
+   "max": 34.49
+  },
+  "guard.check": {
+   "count": 500,
+   "p50": 76.5,
+   "p95": 144.39,
+   "p99": 193.32,
+   "max": 239.09
+  },
+  "guard.opa": {
+   "count": 500,
+   "p50": 15.59,
+   "p95": 37.59,
+   "p99": 54.69,
+   "max": 159.07
+  }
+ },
+ "after": {
+  "memory": {
+   "free_mb": 75,
+   "available_mb": 2635,
+   "swap_used_mb": 30
+  },
+  "container_memory": {
+   "hawkxdr-worker-1": "172.3MiB",
+   "hawkxdr-alerts-1": "153.1MiB",
+   "hawkxdr-relay-1": "91.82MiB",
+   "hawkxdr-mcp-gateway-1": "111.2MiB",
+   "hawkxdr-api-1": "571.4MiB",
+   "hawkxdr-investigator-1": "151.2MiB",
+   "hawkxdr-worker-2": "169.4MiB",
+   "hawkxdr-audit-1": "169MiB",
+   "hawkxdr-maintenance-1": "161.3MiB",
+   "hawkxdr-console-1": "27.86MiB",
+   "hawkxdr-postgres-1": "344.3MiB",
+   "hawkxdr-opa-1": "23.46MiB",
+   "hawkxdr-redis-1": "56.38MiB",
+   "hawkxdr-jaeger-1": "189.3MiB"
+  }
+ },
+ "watch": {
+  "longest_gap_seconds": 2.26,
+  "clock_drift_seconds": 0.0
+ },
+ "on_mains": [
+  true,
+  true
+ ],
+ "seconds": 226
+}

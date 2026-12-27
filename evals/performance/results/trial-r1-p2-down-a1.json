@@ -1,0 +1,19 @@
+{
+ "phase": "trial",
+ "round": 1,
+ "position": 2,
+ "case": "down",
+ "intake": false,
+ "attempt": 1,
+ "status": "failed",
+ "reason": "stopped",
+ "counted": false,
+ "started_at": "2026-12-26T18:04:19+00:00",
+ "commit": "0f876d1",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "watch": {
+  "longest_gap_seconds": 1.0,
+  "clock_drift_seconds": -0.0
+ },
+ "seconds": 14
+}

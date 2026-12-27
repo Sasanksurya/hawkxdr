@@ -1,0 +1,245 @@
+{
+ "phase": "trial",
+ "round": 1,
+ "position": 1,
+ "case": "off",
+ "intake": {
+  "single events, concurrency 10": {
+   "requests": 50,
+   "events_each": 1,
+   "concurrency": 10,
+   "accepted_events": 50,
+   "refused": {},
+   "seconds": 0.972,
+   "events_per_second": 51.4,
+   "ms": {
+    "p50": 162.21,
+    "p95": 354.7,
+    "p99": 397.56,
+    "max": 397.56
+   }
+  },
+  "single events, concurrency 1": {
+   "requests": 10,
+   "events_each": 1,
+   "concurrency": 1,
+   "accepted_events": 10,
+   "refused": {},
+   "seconds": 0.293,
+   "events_per_second": 34.1,
+   "ms": {
+    "p50": 22.35,
+    "p95": 46.41,
+    "p99": 46.41,
+    "max": 46.41
+   }
+  },
+  "batches of 20, concurrency 10": {
+   "requests": 15,
+   "events_each": 20,
+   "concurrency": 10,
+   "accepted_events": 300,
+   "refused": {},
+   "seconds": 1.424,
+   "events_per_second": 210.7,
+   "ms": {
+    "p50": 1312.55,
+    "p95": 1420.86,
+    "p99": 1420.86,
+    "max": 1420.86
+   }
+  }
+ },
+ "attempt": 1,
+ "status": "ok",
+ "reason": "",
+ "counted": false,
+ "started_at": "2026-12-26T18:01:25+00:00",
+ "commit": "0f876d1",
+ "machine": "WSL (Linux 6.18.58.1-microsoft-standard-WSL2); Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz; 8 logical CPUs; 5.8 GiB RAM visible",
+ "before": {
+  "containers_healthy": 14,
+  "services": [
+   "alerts",
+   "api",
+   "audit",
+   "console",
+   "investigator",
+   "jaeger",
+   "maintenance",
+   "mcp-gateway",
+   "opa",
+   "postgres",
+   "redis",
+   "relay",
+   "worker"
+  ],
+  "investigator_provider": "fake",
+  "guard_decision_rows": 143969,
+  "memory": {
+   "free_mb": 108,
+   "available_mb": 2968,
+   "swap_used_mb": 123
+  },
+  "container_memory": {
+   "hawkxdr-worker-1": "189.9MiB",
+   "hawkxdr-mcp-gateway-1": "118.2MiB",
+   "hawkxdr-api-1": "572.3MiB",
+   "hawkxdr-worker-2": "170.3MiB",
+   "hawkxdr-alerts-1": "205.9MiB",
+   "hawkxdr-investigator-1": "177.5MiB",
+   "hawkxdr-relay-1": "99.27MiB",
+   "hawkxdr-maintenance-1": "135.7MiB",
+   "hawkxdr-audit-1": "134.7MiB",
+   "hawkxdr-console-1": "25.94MiB",
+   "hawkxdr-postgres-1": "86.15MiB",
+   "hawkxdr-opa-1": "22.4MiB",
+   "hawkxdr-redis-1": "50.02MiB",
+   "hawkxdr-jaeger-1": "17.23MiB"
+  },
+  "load_average": [
+   4.19,
+   3.3,
+   1.88
+  ]
+ },
+ "burst": {
+  "checks": 48,
+  "errors": 0,
+  "engine_errors": 32,
+  "normal_blocked": 32,
+  "ms": {
+   "p50": 1474.9,
+   "max": 1899.5
+  }
+ },
+ "intake_drain_seconds": 2.8,
+ "load": {
+  "warmup": 60,
+  "requests": 200,
+  "concurrency": 10,
+  "single": 30
+ },
+ "concurrency_10": {
+  "checks": 200,
+  "errors": 0,
+  "engine_errors": 2,
+  "normal_blocked_by_engine": 2,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 40,
+   "allow": 130,
+   "block": 30
+  },
+  "seconds": 4.408,
+  "per_second": 45.37,
+  "ms": {
+   "p50": 179.12,
+   "p90": 373.07,
+   "p95": 467.8,
+   "p99": 674.08,
+   "max": 1121.7
+  },
+  "answers": "aaaaaaaaaaaaaaaaabaaababaaabaabaabaaaaaaaaaaaaabaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaabaaaaaababaaaaaaaaaaaaaaaaaaaaaaaaabbbabaababbaeeaaabaaaabaaaaaaaaaaaababaaaaaaaaaaaaaaaaaaababaaaaabaababa"
+ },
+ "concurrency_1": {
+  "checks": 30,
+  "errors": 0,
+  "engine_errors": 0,
+  "normal_blocked_by_engine": 0,
+  "normal_blocked_by_rule": 0,
+  "actions": {
+   "alert": 5,
+   "allow": 22,
+   "block": 3
+  },
+  "seconds": 1.312,
+  "per_second": 22.86,
+  "ms": {
+   "p50": 36.14,
+   "p90": 67.81,
+   "p95": 81.82,
+   "p99": 87.6,
+   "max": 87.6
+  },
+  "answers": "aaaaaaaaaaaaaaaaaaaaaabaaaabba"
+ },
+ "queued_after": 0,
+ "drain_seconds": 0.5,
+ "spans_ms": {
+  "INSERT": {
+   "count": 558,
+   "p50": 7.36,
+   "p95": 34.46,
+   "p99": 66.3,
+   "max": 1073.5
+  },
+  "POST /v1/guard/check": {
+   "count": 279,
+   "p50": 126.4,
+   "p95": 430.62,
+   "p99": 657.3,
+   "max": 1117.34
+  },
+  "SELECT": {
+   "count": 1124,
+   "p50": 5.81,
+   "p95": 32.68,
+   "p99": 55.33,
+   "max": 88.91
+  },
+  "SET": {
+   "count": 279,
+   "p50": 7.67,
+   "p95": 31.46,
+   "p99": 43.92,
+   "max": 70.02
+  },
+  "guard.check": {
+   "count": 279,
+   "p50": 69.87,
+   "p95": 234.5,
+   "p99": 407.75,
+   "max": 1102.46
+  },
+  "guard.opa": {
+   "count": 279,
+   "p50": 15.41,
+   "p95": 47.57,
+   "p99": 90.08,
+   "max": 114.84
+  }
+ },
+ "after": {
+  "memory": {
+   "free_mb": 72,
+   "available_mb": 2771,
+   "swap_used_mb": 130
+  },
+  "container_memory": {
+   "hawkxdr-worker-1": "186.7MiB",
+   "hawkxdr-mcp-gateway-1": "118.4MiB",
+   "hawkxdr-api-1": "603.8MiB",
+   "hawkxdr-worker-2": "166.4MiB",
+   "hawkxdr-alerts-1": "206.7MiB",
+   "hawkxdr-investigator-1": "181.2MiB",
+   "hawkxdr-relay-1": "102.1MiB",
+   "hawkxdr-maintenance-1": "133.6MiB",
+   "hawkxdr-audit-1": "134MiB",
+   "hawkxdr-console-1": "26.01MiB",
+   "hawkxdr-postgres-1": "182.6MiB",
+   "hawkxdr-opa-1": "32.17MiB",
+   "hawkxdr-redis-1": "51.06MiB",
+   "hawkxdr-jaeger-1": "72.2MiB"
+  }
+ },
+ "watch": {
+  "longest_gap_seconds": 1.01,
+  "clock_drift_seconds": -0.0
+ },
+ "on_mains": [
+  false,
+  true
+ ],
+ "seconds": 172
+}

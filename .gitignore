@@ -30,3 +30,6 @@ evals/investigator/results/
 
 # security scans: work files and reports
 .security/
+
+# deploy/bench_compare.py: what to restore if it is stopped
+.bench/

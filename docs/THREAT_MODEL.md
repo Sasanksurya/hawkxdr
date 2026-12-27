@@ -1,7 +1,7 @@
 # Threat model
 
 What HawkXDR protects, who it must withstand, what stops each threat today and what is left.
-Reviewed 2026-12-21. It is built from the project's own documents and its red-team scoreboard
+Reviewed 2026-12-21, GD-9 added 2026-12-27. It is built from the project's own documents and its red-team scoreboard
 (`simulator/results/scoreboard.md`). It is not an independent review.
 
 `backend/tests/test_threat_model.py` checks that every `MISS` and `ACCEPTED` scenario of the
@@ -118,6 +118,7 @@ marked **MISS** got through unnoticed; **ACCEPTED** is a limit the design alread
 | GD-5 | R | A decision is denied later | Every decision is stored (hash and length of the content, never the content) | `test_guard.py::test_normal_content_is_allowed_and_recorded`, `test_guard.py::test_unrecorded_decision_is_503_and_leaves_nothing` | Decisions are not hash chained |
 | GD-6 | I | A secret or personal data passes the check | Secret and personal-data rules | `EVALS.md`, `test_guard_rules.py::test_matches_never_repeat_the_input` | **MISS** EX-04, EX-05: a password with no known format, data written in words |
 | GD-7 | D | OPA down or slow | Fails closed; a tenant may choose fail open | `test_guard.py::test_engine_down_blocks`, `test_guard.py::test_slow_engine_blocks_at_the_timeout` | Under load, normal content is blocked (`EVALS.md`) |
+| GD-9 | D, E | Late OPA answers use up the client's connections, so the guard stays broken after OPA recovers. Until stage 9b this was a bug, in the API, the MCP gateway and the Python SDK: every check was blocked until a restart, or **allowed unchecked** for a tenant that fails open | A late call ends by itself and its answer is thrown away; at most 20 at once, 1 s each; past that, checks fail at once by the tenant's fail mode | `test_opa_client.py::test_the_guard_works_again_after_many_late_answers`, `test_opa_client.py::test_the_gateway_works_again_after_its_own_time_runs_out`, `test_opa_client.py::test_late_calls_are_bounded_in_number_and_time`, `test_opa_client.py::test_a_late_answer_changes_no_decision_record_or_metric`, `test_sdk_late.py::test_checks_work_again_after_many_late_answers`, `test_sdk_late.py::test_send_events_works_after_many_late_checks` | While OPA is slow, fail open still allows unchecked. The cause is in a library (httpcore) and is avoided, not repaired. Applications must update the SDK; one that passes its own `transport` is covered less (`PROGRESS.md`) |
 | GD-8 | E | The application ignores the answer or never asks | None: the guard answers, the application enforces. Gateway calls are enforced by HawkXDR | `MCP_GATEWAY.md` | Everything outside the gateway depends on the application |
 
 ### 3. Event bus, workers, detection, incidents, evidence

@@ -75,10 +75,17 @@ class HawkXDRClient:
         ``guard_fail_mode`` is what a guard check answers when the server cannot be
         asked: ``closed`` blocks, ``open`` allows.
         """
-        self._http = httpx.AsyncClient(
-            base_url=base_url, timeout=timeout_seconds, transport=transport
-        )
-        self._transport = SignedTransport(self._http, signer)
+        # Built once: loading the certificates takes milliseconds.
+        tls = httpx.create_ssl_context() if transport is None else True
+
+        def connect() -> httpx.AsyncClient:
+            return httpx.AsyncClient(
+                base_url=base_url, timeout=timeout_seconds, transport=transport, verify=tls
+            )
+
+        # A caller's own transport holds the connections itself: a second client would share
+        # them, and closing the first would close them.
+        self._transport = SignedTransport(connect(), signer, connect if transport is None else None)
         self.guard = GuardClient(
             self._transport, timeout_seconds=guard_timeout_seconds, fail_mode=guard_fail_mode
         )
@@ -92,8 +99,8 @@ class HawkXDRClient:
         return [EventResult(**result) for result in response.json()["results"]]
 
     async def aclose(self) -> None:
-        """Close the connection pool."""
-        await self._http.aclose()
+        """Stop guard checks that are still running and close the connection pool."""
+        await self._transport.aclose()
 
     async def __aenter__(self) -> Self:
         """Return the client."""
