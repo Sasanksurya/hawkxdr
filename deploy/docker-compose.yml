@@ -75,7 +75,7 @@ services:
   # Decides for the inline guard. Not published, and its API serves only the guard
   # decision and health. It reads policies/ at start; restart it after a change.
   opa:
-    image: openpolicyagent/opa:1.23.2
+    image: openpolicyagent/opa:1.23.3
     command:
       - run
       - --server
